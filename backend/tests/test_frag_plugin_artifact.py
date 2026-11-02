@@ -195,7 +195,7 @@ def configured(monkeypatch: pytest.MonkeyPatch, *, records: dict | None = None) 
     monkeypatch.setenv("FINANCE_CORE_PLUGIN_RECORDS_JSON", json.dumps(records or {WORKSPACE: [ENTRY, DRAFT]}))
 
 
-def fake_fc(monkeypatch: pytest.MonkeyPatch, *, version: str = "3.10.0", available: bool = True, report: dict | None = None):
+def fake_fc(monkeypatch: pytest.MonkeyPatch, *, version: str = "3.11.0", available: bool = True, report: dict | None = None):
     seen: list[str] = []
 
     def handle(request: httpx.Request) -> httpx.Response:
@@ -258,11 +258,11 @@ def test_archive_integrity_and_exact_contract():
         manifest = json.loads(package.read("manifest.json"))
         assert manifest == expected_manifest()
         assert manifest["protocolVersion"] == 2
-        assert manifest["version"] == "1.10.0"
+        assert manifest["version"] == "1.11.0"
         assert manifest["minHostVersion"] == "1.13.4"
         assert manifest["name"] == "Finance Core"
         assert manifest["capabilities"] == ["evidence.read"]
-        assert manifest["fcApiVersion"] == "3.10.0"
+        assert manifest["fcApiVersion"] == "3.11.0"
     assert "synthetic-read-token" not in (SOURCE / "ui.js").read_text(encoding="utf-8")
     assert "FINANCE_CORE_PLUGIN_READ_TOKEN" not in (SOURCE / "ui.js").read_text(encoding="utf-8")
 
@@ -305,11 +305,12 @@ def test_evidence_is_ordered_bounded_and_workspace_scoped(monkeypatch: pytest.Mo
     assert seen.count(f"/api/v3/workspaces/{WORKSPACE}/journal-entries/synthetic-entry") == 1
 
 
-def test_disabled_unavailable_and_incompatible_fc(monkeypatch: pytest.MonkeyPatch):
+@pytest.mark.parametrize('version', ['3.1.0', '3.10.0'])
+def test_disabled_unavailable_and_incompatible_fc(monkeypatch: pytest.MonkeyPatch, version):
     configured(monkeypatch)
     app = FastAPI()
     app.include_router(adapter.create_router())
-    fake_fc(monkeypatch, version="3.1.0")
+    fake_fc(monkeypatch, version=version)
     with TestClient(app) as client:
         assert client.get("/api/plugins/finance-core/scopes").status_code == 409
     fake_fc(monkeypatch, available=False)

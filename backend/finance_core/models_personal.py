@@ -385,3 +385,107 @@ class PersonalReport(PersonalModel):
 class PersonalReportResponse(PersonalModel):
     workspace_id: str = Field(alias='workspaceId')
     data: PersonalReport
+
+
+class OverviewStatistics(PersonalModel):
+    count: int
+    sum: Money | None
+    mean: Money | None
+    sample_variance: Money | None = Field(alias='sampleVariance')
+
+
+class OverviewBalance(PersonalModel):
+    known_subtotal: Money | None = Field(alias='knownSubtotal')
+    complete: bool
+    known_accounts: int = Field(alias='knownAccounts')
+    accounts: int
+    unresolved_accounts: int = Field(alias='unresolvedAccounts')
+    earliest_date: str | None = Field(alias='earliestDate')
+    last_date: str | None = Field(alias='lastDate')
+    last_recorded_at: str | None = Field(alias='lastRecordedAt')
+    previous_date: str | None = Field(alias='previousDate')
+    previous_recorded_at: str | None = Field(alias='previousRecordedAt')
+    last_change: Money | None = Field(alias='lastChange')
+
+
+class OverviewRecord(PersonalModel):
+    name: str
+    date: str
+    amount: Money
+    type: Literal['asset', 'liability'] | None = None
+
+
+class OverviewAssetTotal(PersonalModel):
+    known_subtotal: Money | None = Field(alias='knownSubtotal')
+    complete: bool
+    missing_valuations: int = Field(alias='missingValuations')
+    valuation_months: list[Month] = Field(alias='valuationMonths')
+
+
+class OverviewLiving(PersonalModel):
+    assets: OverviewBalance
+    balance: OverviewBalance | None = None
+    total_assets: OverviewAssetTotal | None = Field(default=None, alias='totalAssets')
+    liabilities: OverviewBalance
+    asset_statistics: OverviewStatistics = Field(alias='assetStatistics')
+    liability_statistics: OverviewStatistics = Field(alias='liabilityStatistics')
+    largest: OverviewRecord | None
+
+
+class OverviewInvestment(PersonalModel):
+    cash_balance: Money | None = Field(alias='cashBalance')
+    last_cash_date: str | None = Field(alias='lastCashDate')
+    last_cash_recorded_at: str | None = Field(alias='lastCashRecordedAt')
+    previous_cash_date: str | None = Field(alias='previousCashDate')
+    previous_cash_recorded_at: str | None = Field(alias='previousCashRecordedAt')
+    last_cash_change: Money | None = Field(alias='lastCashChange')
+    statistics: OverviewStatistics | None
+    largest: OverviewRecord | None
+
+
+class OverviewPlans(PersonalModel):
+    inflow: Money
+    outflow: Money
+    net: Money
+    count: int
+    previous_change: None = Field(alias='previousChange')
+
+
+class OverviewSeries(PersonalModel):
+    id: str
+    name: str
+    segment: Literal['living', 'investment']
+    category: Literal['living-balance', 'living-liability', 'investment-cash']
+    kind: Literal['account', 'total']
+    points: list[Money | None]
+    formula: str
+    share_percent: Money | None = Field(default=None, alias='sharePercent')
+
+
+class OverviewHistory(PersonalModel):
+    dates: list[ObservedDate]
+    series: list[OverviewSeries]
+    basis: Literal['last-observed-living-and-posted-investment-cash']
+
+
+class OverviewCurrency(PersonalModel):
+    currency: str
+    formulas: dict[str, str] = Field(default_factory=dict)
+    history: OverviewHistory | None = None
+    plans: OverviewPlans
+    living: OverviewLiving
+    investment: OverviewInvestment
+
+
+class OverviewPerformance(PersonalModel):
+    sharpe: None
+    treynor: None
+
+
+class OverviewReport(PersonalModel):
+    start_date: ObservedDate = Field(alias='startDate')
+    end_date: ObservedDate = Field(alias='endDate')
+    currencies: list[OverviewCurrency]
+    investment_status: Literal['ready', 'blocked'] = Field(alias='investmentStatus')
+    performance: OverviewPerformance
+    calculation_version: Literal['overview-v1'] = Field(alias='calculationVersion')

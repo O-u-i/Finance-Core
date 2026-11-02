@@ -9,7 +9,8 @@ from finance_core.release_artifact import check as check_release_artifacts
 
 
 ROOT = Path(__file__).resolve().parents[2]
-EXPECTED = "3.10.0"
+EXPECTED = "3.10.2"
+API_VERSION = "3.11.0"
 
 
 def main() -> None:
@@ -38,6 +39,9 @@ def main() -> None:
     for name, text in (("index.html", index_text), ("README.md", readme)):
         if EXPECTED not in text:
             raise SystemExit(f"{name} does not display {EXPECTED}.")
+    api_version = re.search(r"API_VERSION = '([^']+)'", ui_client).group(1)  # type: ignore[union-attr]
+    if api_version != API_VERSION:
+        raise SystemExit(f"GUI API version must remain {API_VERSION}, got {api_version}.")
     major_horizon = f"{EXPECTED.split('.', 1)[0]}.0.0"
     horizon = ROOT / "docs" / "pdf" / f"finance-core-v{major_horizon}-horizon.pdf"
     if not horizon.is_file() or horizon.stat().st_size < 10_000:

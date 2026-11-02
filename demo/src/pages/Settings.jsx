@@ -49,14 +49,6 @@ export default function Settings({ fc }) {
   return <>
     <Setup fc={fc} compact/>
     <ReaderAccess fc={fc}/>
-    <Backup fc={fc}/>
-    <Panel title="Workspaces" description="Each Vault owns one complete finance database. Archive for read-only access or move files to recoverable quarantine." notice="Permanent deletion is available only after quarantine, requires the exact name, and has no undo.">
-      <ResourceForm fc={{ ...fc, readonly: false }} fields={[
-        ['displayName', 'Workspace name'], ['kind', 'Kind', 'text', options(['personal', 'sandbox'])],
-      ]} submitLabel="Create workspace" onSave={(values) => fc.run((api) => control(api, '/api/v3/workspaces', values), 'Workspace created.', { write: false })}/>
-      {fc.controlUndo && <div className="notice">Undo available for {fc.controlUndo.operationType}. <Button disabled={fc.busy} onClick={undo}>Undo workspace operation</Button></div>}
-      <Table rows={fc.workspaces} columns={[['displayName', 'Name'], ['kind', 'Kind'], ['status', 'Status'], ['actions', 'Actions', (item) => <div className="actions">{item.status !== 'quarantined' ? <><Button disabled={fc.busy} onClick={() => fc.run((api) => control(api, `/api/v3/workspaces/${item.id}`, { status: item.status === 'active' ? 'archived' : 'active' }, 'PATCH'), 'Workspace status updated.', { write: false })}>{item.status === 'active' ? 'Archive' : 'Restore'}</Button><Button danger disabled={fc.busy} onClick={() => { if (confirm('Move this Vault into recoverable quarantine? Files will be preserved.')) fc.run((api) => control(api, `/api/v3/workspaces/${item.id}`, undefined, 'DELETE'), 'Vault quarantined.', { write: false, reload: false }); }}>Quarantine</Button></> : <Button danger disabled={fc.busy} onClick={() => setDeletion({ kind: 'Vault', id: item.id, name: item.displayName })}>Delete permanently</Button>}</div>]]}/>
-    </Panel>
     <Panel title="API access" description="Issue a token for a local backend client. Access tokens stay out of browser storage and source code." notice="For non-FRAG clients and sandbox HTTP tests. FRAG connections use the separate read-only form above; Write and Both tokens are not FRAG configurations.">
       <ResourceForm fc={{ ...fc, readonly: false }} fields={[
         ['name', 'Token name'], ['workspaceId', 'Workspace', 'text', active], ['scope', 'Access mode', 'text', [{ value: 'read', label: 'Read · read only' }, { value: 'write', label: 'Write · write only' }, { value: 'both', label: 'Both · read and write' }]],
@@ -65,6 +57,14 @@ export default function Settings({ fc }) {
         fc.setOneTimeToken(result.token); return result;
       }, 'Token created. Copy it now; it is displayed once.', { write: false })}/>
       {typeof fc.oneTimeToken === 'string' && fc.oneTimeToken && <div className="token-once"><strong>Shown once</strong><code>{fc.oneTimeToken}</code><Button onClick={() => fc.setOneTimeToken('')}>Dismiss token</Button></div>}
+    </Panel>
+    <Backup fc={fc}/>
+    <Panel title="Workspaces" description="Each Vault owns one complete finance database. Archive for read-only access or move files to recoverable quarantine." notice="Permanent deletion is available only after quarantine, requires the exact name, and has no undo.">
+      <ResourceForm fc={{ ...fc, readonly: false }} fields={[
+        ['displayName', 'Workspace name'], ['kind', 'Kind', 'text', options(['personal', 'sandbox'])],
+      ]} submitLabel="Create workspace" onSave={(values) => fc.run((api) => control(api, '/api/v3/workspaces', values), 'Workspace created.', { write: false })}/>
+      {fc.controlUndo && <div className="notice">Undo available for {fc.controlUndo.operationType}. <Button disabled={fc.busy} onClick={undo}>Undo workspace operation</Button></div>}
+      <Table rows={fc.workspaces} columns={[['displayName', 'Name'], ['kind', 'Kind'], ['status', 'Status'], ['actions', 'Actions', (item) => <div className="actions">{item.status !== 'quarantined' ? <><Button disabled={fc.busy} onClick={() => fc.run((api) => control(api, `/api/v3/workspaces/${item.id}`, { status: item.status === 'active' ? 'archived' : 'active' }, 'PATCH'), 'Workspace status updated.', { write: false })}>{item.status === 'active' ? 'Archive' : 'Restore'}</Button><Button danger disabled={fc.busy} onClick={() => { if (confirm('Move this Vault into recoverable quarantine? Files will be preserved.')) fc.run((api) => control(api, `/api/v3/workspaces/${item.id}`, undefined, 'DELETE'), 'Vault quarantined.', { write: false, reload: false }); }}>Quarantine</Button></> : <Button danger disabled={fc.busy} onClick={() => setDeletion({ kind: 'Vault', id: item.id, name: item.displayName })}>Delete permanently</Button>}</div>]]}/>
     </Panel>
     <Panel title="Issued access" notice="Revoke active tokens before permanent deletion. Revoked or expired token records can be deleted after name confirmation."><Table rows={fc.data.tokens} columns={[['name', 'Name'], ['scopes', 'Access', item=>item.readGrant ? `Financial read · ${item.readGrant.mode}` : item.scopes.join(', ')], ['revokedAt', 'Status', tokenStatus], ['actions', 'Actions', item=>tokenStatus(item) === 'Active' ? <Button danger disabled={fc.busy} onClick={()=>{if(confirm('Revoke this token permanently?')) fc.run(api=>api.request(`/api/v3/access-tokens/${item.id}/revoke`,{method:'POST'}),'Token revoked.',{write:false});}}>Revoke</Button> : <Button danger disabled={fc.busy} onClick={() => setDeletion({ kind: 'token', id: item.id, name: item.name })}>Delete permanently</Button>]]}/></Panel>
     {deletion && <PermanentDeleteConfirmation key={`${deletion.kind}/${deletion.id}`} target={deletion} busy={fc.busy} onClose={() => setDeletion(null)} onDelete={confirmName => fc.run(async api => {

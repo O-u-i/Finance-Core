@@ -25,6 +25,17 @@ test('generic API access exposes exact Read Write Both scopes while FRAG stays r
   assert.ok(pageSections('settings').some(item=>item.key==='api-access'));
 });
 
+test('Settings sidebar sections follow the same order as the page content', async () => {
+  const {default: Settings} = await server.ssrLoadModule('/demo/src/pages/Settings.jsx');
+  const {pageSections} = await server.ssrLoadModule('/demo/src/navigation.js');
+  const workspace = {id:'synthetic',displayName:'Synthetic',kind:'sandbox',status:'active'};
+  const html = render(Settings, {fc:{workspace,workspaces:[workspace],client:{},data:{tokens:[]},
+    setup:{ready:true,sessionReady:true,workspaceReady:true,masterReady:true,loaded:true,currencyCount:1,accountCount:2},
+    busy:false,readonly:false,oneTimeToken:'',health:{},controlUndo:null}});
+  const sections = [...html.matchAll(/data-section-title="([^"]+)"/g)].map(match => match[1].replaceAll('&amp;', '&'));
+  assert.deepEqual(sections, pageSections('settings').map(section => section.label));
+});
+
 test('permanent deletion requires a typed name and visibly explains irreversible scope', async () => {
   const {PermanentDeleteConfirmation} = await server.ssrLoadModule('/demo/src/pages/Settings.jsx');
   for (const kind of ['Vault','token']) {
@@ -201,18 +212,99 @@ test('Journal lists expose independent searchable date and description ordering'
   assert.equal((html.match(/aria-label="Sort ascending"/g) || []).length, 2);
 });
 
-test('Overview presents both segments without empty charts or combining financial amounts', async () => {
-  const { FinanceOverview } = await server.ssrLoadModule('/demo/src/pages/RecordedBalances.jsx');
-  const html = render(FinanceOverview, {fc:{route:{view:'overview',month:'2026-09'},data:{
-    entries:[{id:'entry',date:'2026-09-12',description:'Synthetic posted record',balancingCommodityCode:'CNY',postings:[]}],
-    recordedReport:{accounts:[{accountId:'living',code:'L001',name:'Synthetic Living record',observedDate:'2026-09-14',amount:'0.13',currency:'CNY',status:'confirmed'}]},
-    assets:[],
-  }}});
-  assert.match(html,/Synthetic posted record/); assert.match(html,/Synthetic Living record/);
-  assert.match(html,/Investment · Journal/); assert.match(html,/Living · L001/);
-  assert.match(html,/0.13/); assert.doesNotMatch(html,/<canvas|chart-placeholder/);
-  assert.match(html,/Record mix/); assert.match(html,/Record states/);
-  assert.match(html,/Record counts, not financial totals/);
+test('Overview shows separate currencies, backend statistics and only the largest records', async () => {
+  const { OverviewResults, monthRange } = await server.ssrLoadModule('/demo/src/pages/Overview.jsx');
+  const emptyGroup = {knownSubtotal:null,complete:false,knownAccounts:0,accounts:0,lastDate:null,previousDate:null,lastChange:null};
+  const stats = {count:2,sum:'0.30',mean:'0.15',sampleVariance:'0.005'};
+  const report = {startDate:'2026-09-01',endDate:'2026-09-30',investmentStatus:'ready',performance:{sharpe:null,treynor:null},currencies:[{
+    currency:'CNY',plans:{inflow:'10',outflow:'4',net:'6',count:1,previousChange:null},
+    formulas:{livingBalance:'Wallet + Savings',livingBalanceDelta:'(Wallet latest + Savings latest) − (Wallet previous + Savings previous)',livingAssets:'Wallet + Savings + Bicycle valuation × ownership share',plannedNet:'Salary − Rent'},
+    history:{dates:['2026-09-01','2026-09-14','2026-09-30'],series:[
+      {id:'living-balance:total',name:'Living balance',kind:'total',segment:'living',category:'living-balance',formula:'Wallet + Savings',points:['0.10','0.13','0.13']},
+      {id:'living:a',name:'Wallet',kind:'account',segment:'living',category:'living-balance',formula:'Wallet',points:['0.10','0.13','0.13'],sharePercent:'100'},
+    ]},
+    living:{assets:{...emptyGroup,knownSubtotal:'99.13'},
+      balance:{...emptyGroup,knownSubtotal:'0.13',knownAccounts:1,accounts:1,lastDate:'2026-09-14',lastRecordedAt:'2026-09-14T03:20:00Z'},liabilities:emptyGroup,assetStatistics:stats,liabilityStatistics:stats,
+      totalAssets:{knownSubtotal:'20.13',complete:true,missingValuations:0,valuationMonths:['2026-08']},
+      largest:{name:'Synthetic Living maximum',date:'2026-09-14',amount:'0.13',type:'asset'}},
+    investment:{cashBalance:'9007199254740993.12',lastCashDate:null,previousCashDate:null,lastCashChange:null,statistics:stats,
+      largest:{name:'Synthetic Investment maximum',date:'2026-09-12',amount:'0.30'}},
+  }]};
+  const html = render(OverviewResults, {report});
+  assert.match(html,/Synthetic Investment maximum/); assert.match(html,/Synthetic Living maximum/);
+  assert.match(html,/9,007,199,254,740,993.12/); assert.match(html,/Sample variance/);
+  for (const title of ['Account history','Account shares','Cash-flow plan','Recorded amounts']) assert.match(html,new RegExp(`<h2>${title}</h2>`));
+  assert.equal((html.match(/<figure class="overview-chart/g) || []).length, 4);
+  assert.equal((html.match(/class="overview-metric"/g) || []).length, 5);
+  assert.equal((html.match(/class="overview-chart-row"/g) || []).length, 7);
+  assert.match(html,/Living balance/); assert.match(html,/20.13/);
+  assert.doesNotMatch(html,/99\.13/); // The legacy account-only assets field is not the Living balance readout.
+  assert.match(html,/title="Wallet \+ Savings"/);
+  assert.match(html,/data-tone="living"/); assert.match(html,/data-tone="investment"/);
+  assert.match(html,/100%/); assert.match(html,/Choose up to 5 lines/);
+  assert.match(html,/overview-partial/);
+  assert.match(html,/Sharpe ratio/); assert.match(html,/Unknown/);
+  assert.match(html,/<details class="overview-readouts"><summary>Data &amp; calculations/);
+  assert.ok(html.indexOf('2026-09-14 11:20:00 UTC+8') > html.indexOf('<details'));
+  assert.doesNotMatch(html,/Show more records|Journal postings|Record mix/);
+  report.currencies.push({...report.currencies[0],currency:'USD',investment:{cashBalance:'24',statistics:stats}});
+  const all = render(OverviewResults,{report,selectedCurrency:'all'});
+  assert.match(all,/Summary in CNY and USD/);
+  assert.match(all,/Currencies shown separately/);
+  assert.match(all,/Charts in CNY/); assert.match(all,/Charts in USD/);
+  assert.equal((all.match(/<figure class="overview-chart/g) || []).length, 8);
+  report.currencies.push({...report.currencies[0],currency:'MYR'});
+  const allThree = render(OverviewResults,{report,selectedCurrency:'all'});
+  assert.match(allThree,/Summary in CNY and USD and MYR/);
+  assert.match(allThree,/Charts in MYR/);
+  assert.equal((allThree.match(/<figure class="overview-chart/g) || []).length, 12);
+  const usd = render(OverviewResults,{report,selectedCurrency:'USD'});
+  assert.match(usd,/Summary in USD/);
+  assert.doesNotMatch(usd,/9007199254740993|9,007,199,254,740,993|CNY|MYR/);
+  assert.deepEqual(monthRange('2024-02'),{from:'2024-02-01',to:'2024-02-29'});
+  assert.deepEqual(monthRange('1900-02'),{from:'1900-02-01',to:'1900-02-28'});
+});
+
+test('Overview account lines keep null gaps, exact labels and finite geometry on every sign case', async () => {
+  const { default: Lines, lineGeometry } = await server.ssrLoadModule('/demo/src/pages/OverviewLineChart.jsx');
+  const dates = ['2026-09-01','2026-09-02','2026-09-20','2026-09-30'];
+  for (const points of [['0','0','0','0'],['-12','-8','-1','0'],['1','2',null,'4'],['1'+'0'.repeat(308),'-'+'1'+'0'.repeat(308),null,'1'+'0'.repeat(309)]]) {
+    const series = [{id:'total',kind:'total',name:'Synthetic total',segment:'living',formula:'Wallet + Savings',points}];
+    const geometry = lineGeometry(dates,series,400);
+    assert.doesNotMatch(JSON.stringify({paths:geometry.paths,ticks:geometry.ticks}),/NaN|Infinity/);
+    assert.ok(geometry.ticks.every(tick=>Number.isFinite(tick.y)));
+    assert.ok(geometry.x(2)-geometry.x(1)>geometry.x(1)-geometry.x(0));
+    if (points[0] === '1') assert.equal(geometry.paths[0].length,2);
+    const html = render(Lines,{history:{dates,series},unit:'USD'});
+    assert.match(html,/Wallet \+ Savings/);
+    assert.match(html,/Use left and right arrow keys/);
+    assert.doesNotMatch(html,/NaN|Infinity/);
+  }
+});
+
+test('Overview chart keeps negative, missing and extreme amounts finite and selectable', async () => {
+  const { default: Chart, overviewAmount } = await server.ssrLoadModule('/demo/src/pages/OverviewBarChart.jsx');
+  const rows = [
+    {label:'Living assets',amount:null}, {label:'Investment cash',amount:'-' + '1' + '0'.repeat(308)},
+    {label:'Plan inflow',amount:'0'}, {label:'Plan outflow',amount:'1'},
+    {label:'Unplottable',amount:'1' + '0'.repeat(309)},
+  ];
+  const html = render(Chart, { title:'Synthetic comparison',unit:'USD',rows });
+  assert.match(html, /Investment cash: -1[0-9]+ USD/);
+  assert.match(html, /Living assets: Unknown USD/);
+  assert.doesNotMatch(html, /NaN|Infinity/);
+  assert.equal((html.match(/class="overview-chart-row" aria-pressed=/g) || []).length, 5);
+  assert.equal((html.match(/class="overview-mark"/g) || []).length, 3);
+  assert.match(html, /class="overview-zero" x1="160"/);
+  const negativeOnly = render(Chart,{title:'Negative',unit:'USD',rows:[{label:'Cash',amount:'-12'}]});
+  assert.match(negativeOnly,/class="overview-mark" x="8" y="5" width="304"/);
+  const dot = render(Chart,{title:'Means',unit:'USD',variant:'dot',rows:[{label:'Cash',amount:'12'}]});
+  assert.match(dot,/<circle class="overview-mark" cx="312"/);
+  assert.equal(overviewAmount('9007199254740993.1200'),'9,007,199,254,740,993.1200');
+  assert.equal(overviewAmount('-0.005',true),'-0.005');
+  assert.equal(overviewAmount('0.00',true),'0.00');
+  assert.equal(overviewAmount('1.00',true),'+1.00');
+  assert.equal(overviewAmount(null),'—');
 });
 
 test('review account cards retain exact balances, unknown states and independent currencies', async () => {
@@ -221,7 +313,8 @@ test('review account cards retain exact balances, unknown states and independent
     {accountId:'one',code:'L1',name:'Synthetic one',currency:'CNY',amount:'9007199254740993.12',status:'confirmed'},
     {accountId:'two',code:'L2',name:'Synthetic two',currency:'USD',amount:null,status:'unknown'},
   ]} });
-  assert.match(html,/summary-card-grid/); assert.match(html,/9007199254740993.12/);
+  assert.match(html,/<ul class="summary-card-grid"/); assert.match(html,/<li class="summary-card"/);
+  assert.match(html,/9007199254740993.12/);
   assert.match(html,/USD/); assert.match(html,/Unknown/); assert.doesNotMatch(html,/<table/);
 });
 

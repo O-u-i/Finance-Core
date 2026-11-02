@@ -16,7 +16,7 @@ const MonthlyReview = lazy(() => import('./pages/MonthlyReview.jsx'));
 const Reports = named(() => import('./pages/Dashboard.jsx'), 'Reports');
 const AssetsLiabilities = named(() => import('./pages/PersonalFinance.jsx'), 'AssetsLiabilities');
 const PersonalMonthlyReview = named(() => import('./pages/PersonalFinance.jsx'), 'PersonalMonthlyReview');
-const FinanceOverview = named(() => import('./pages/RecordedBalances.jsx'), 'FinanceOverview');
+const FinanceOverview = lazy(() => import('./pages/Overview.jsx'));
 const RecordedBalances = named(() => import('./pages/RecordedBalances.jsx'), 'RecordedBalances');
 const RecordedLivingReview = named(() => import('./pages/RecordedBalances.jsx'), 'RecordedLivingReview');
 const LivingData = named(() => import('./pages/SegmentData.jsx'), 'LivingData');

@@ -58,6 +58,7 @@ exports/
 
 # Private media and planning files
 *.png
+!public/branding/launcher-logo.png
 !docs/architecture/finance-core-overview/finance-core-overview-light-2048.png
 # Reviewed README screenshots contain synthetic demo data only.
 !docs/images/investment.png
@@ -90,3 +91,4 @@ attachments/
 !docs/release/finance-core-frag-plugin-v1.8.0.zip
 !docs/release/finance-core-frag-plugin-v1.9.0.zip
 !docs/release/finance-core-frag-plugin-v1.10.0.zip
+!docs/release/finance-core-frag-plugin-v1.11.0.zip

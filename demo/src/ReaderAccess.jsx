@@ -29,6 +29,9 @@ export default function ReaderAccess({ fc }) {
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
   }, [wid, mode, fc.client]);
+  if (typeof window !== 'undefined' && !['127.0.0.1', 'localhost'].includes(window.location.hostname)) {
+    return <Panel title="Connect FRAG"><p>Create FRAG connections on the Finance Core host. The existing reader uses host-local addresses.</p></Panel>;
+  }
   const once = fc.oneTimeToken && typeof fc.oneTimeToken === 'object' ? fc.oneTimeToken : null;
   async function create(event) {
     event.preventDefault(); setError(''); setCopied(false);

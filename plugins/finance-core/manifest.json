@@ -2,14 +2,14 @@
   "id": "finance-core",
   "name": "Finance Core",
   "protocolVersion": 2,
-  "version": "1.10.0",
+  "version": "1.11.0",
   "minHostVersion": "1.13.4",
   "capabilities": [
     "evidence.read"
   ],
-  "fcApiVersion": "3.10.0",
+  "fcApiVersion": "3.11.0",
   "files": {
-    "adapter.py": "1c9ba8f591e03ad9feb85e0195c7393cf8d3966bd47736886c1306909cd29695",
-    "ui.js": "be3f75798399f27dd9f43d030d7c08d1ca6081d6ab73922d3463dde02b0fa260"
+    "adapter.py": "8dd91656024195bd8636a5d5d4ee663a7473ce36c454888f67439cbf05490b63",
+    "ui.js": "58b404de231fd4c001749e1a9bd6c27677c783c9252185632a713423dc159a59"
   }
 }

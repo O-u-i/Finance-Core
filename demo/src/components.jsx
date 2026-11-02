@@ -110,9 +110,26 @@ export function Table({ columns, rows = [], rowKey, caption = 'Records', control
   const [chosen, setSort] = useState(''), [descending, setDescending] = useState(false), [query, setQuery] = useState('');
   const sort = sortable.some(column => column[0] === chosen) ? chosen : sortable[0]?.[0] || '';
   const visible = controls ? orderedRecords(records, sortable, sort, descending, query) : records;
+  const tableWrap = useRef(null), scrollCueId = useId(), [overflowing, setOverflowing] = useState(false);
+  useLayoutEffect(() => {
+    const node = tableWrap.current;
+    if (!node) return undefined;
+    const update = () => setOverflowing(node.scrollWidth > node.clientWidth + 1);
+    update();
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update);
+    observer?.observe(node);
+    observer?.observe(node.querySelector('table'));
+    window.addEventListener('resize', update);
+    return () => { observer?.disconnect(); window.removeEventListener('resize', update); };
+  }, [caption, columns.length, visible.length]);
   return <div className="record-list">
     {controls && records.length > 0 && sortable.length > 0 && <ListControls label={caption} columns={sortable} sort={sort} setSort={setSort} descending={descending} setDescending={setDescending} query={query} setQuery={setQuery}/>}
-    {visible.length ? <div className="table-wrap" tabIndex={0} role="region" aria-label={caption}><table><caption className="sr-only">{caption}</caption><thead><tr>{columns.map(([key, label]) => <th key={key} scope="col" aria-sort={controls && sort === key ? descending ? 'descending' : 'ascending' : undefined}>{label}</th>)}</tr></thead><tbody>{visible.map((row, index) => <tr key={rowKey ? row[rowKey] : row.id || index}>{columns.map(([key, , render]) => <td key={key}>{render ? render(row) : String(row[key] ?? '—')}</td>)}</tr>)}</tbody></table></div> : <Empty>{records.length ? 'No records match these filters.' : 'No records yet.'}</Empty>}
+    {visible.length ? <>
+      <div ref={tableWrap} className={`table-wrap${overflowing ? ' table-wrap--overflowing' : ''}`} tabIndex={0} role="region" aria-label={caption} aria-describedby={overflowing ? scrollCueId : undefined}>
+        <table><caption className="sr-only">{caption}</caption><thead><tr>{columns.map(([key, label]) => <th key={key} scope="col" aria-sort={controls && sort === key ? descending ? 'descending' : 'ascending' : undefined}>{label}</th>)}</tr></thead><tbody>{visible.map((row, index) => <tr key={rowKey ? row[rowKey] : row.id || index}>{columns.map(([key, , render]) => <td key={key}>{render ? render(row) : String(row[key] ?? '—')}</td>)}</tr>)}</tbody></table>
+      </div>
+      {overflowing && <p id={scrollCueId} className="table-scroll-cue">Scroll horizontally to view more columns</p>}
+    </> : <Empty>{records.length ? 'No records match these filters.' : 'No records yet.'}</Empty>}
   </div>;
 }
 export function Tabs({ items, value, onChange, disabled = false }) {
@@ -125,9 +142,9 @@ export function SummaryCards({ rows = [], columns, label = 'Account summaries', 
   const display = (row, [key,,render]) => render ? render(row) : String(row[key] ?? 'Unknown');
   return <div className="account-summaries">
     {controls && !!rows.length && <ListControls label={label} columns={columns.filter(([key]) => !['details','actions'].includes(key))} sort={sort} setSort={setSort} descending={descending} setDescending={setDescending} query={query} setQuery={setQuery}/>}
-    <div className="summary-card-grid" role="list" aria-label={label}>{visible.map((row,index) => <article className="summary-card" role="listitem" key={row.accountId || row.id || index}>
+    <ul className="summary-card-grid" aria-label={label}>{visible.map((row,index) => <li className="summary-card" key={row.accountId || row.id || index}>
       <h3>{display(row, columns[0])}</h3><dl>{columns.slice(1).map(column => <div key={column[0]}><dt>{column[1]}</dt><dd>{display(row,column)}</dd></div>)}</dl>
-    </article>)}</div>{!visible.length && <Empty>{rows.length ? 'No accounts match these filters.' : 'No records yet.'}</Empty>}
+    </li>)}</ul>{!visible.length && <Empty>{rows.length ? 'No accounts match these filters.' : 'No records yet.'}</Empty>}
   </div>;
 }
 export function Steps({ labels, current }) {

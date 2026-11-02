@@ -1,6 +1,7 @@
 """Owner-session-only financial foundation; existing consumer scopes do not expand."""
 from __future__ import annotations
 
+from datetime import date
 from typing import Generic, TypeVar
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, Response
@@ -15,8 +16,9 @@ from finance_core.opening_balance_operations import OpeningBalanceOperations
 from finance_core.models_personal import (
     ArrangementDraftRequest, CloseRequest, FinancialAccount, FinanceSettings, InvestmentArrangement,
     MonthlyObservation, NonFinancialAsset, Party, PersonalModel, PersonalReportResponse, LegacyMappingRequest, Month,
-    BalanceRecordRequest, RecordedBalance, RecordedBalanceReport,
+    BalanceRecordRequest, ObservedDate, OverviewReport, RecordedBalance, RecordedBalanceReport,
 )
+from finance_core.overview import overview
 from finance_core.personal_finance_repository import PersonalFinanceRepository, RevisionConflict
 
 T = TypeVar('T')
@@ -56,6 +58,17 @@ def create_personal_router() -> APIRouter:
     def planned_cash_flow(request: Request, month: str = Query(pattern=r'^\d{4}-(0[1-9]|1[0-2])$')):
         try:
             return {'data': monthly_plan_report(repo(request).list_monthly_plans(), month), 'workspaceId': request.state.workspace_id}
+        except Exception as error:
+            raise translate(error) from error
+
+    @router.get('/reports/overview', response_model=DataResponse[OverviewReport], openapi_extra=extra)
+    def overview_report(request: Request, start: ObservedDate = Query(..., alias='from'),
+                        end: ObservedDate = Query(..., alias='to')):
+        try:
+            personal = service(request)
+            result = overview(date.fromisoformat(start), date.fromisoformat(end), personal.snapshot.state(end[:7]),
+                              personal.balance_records(), repo(request).list_monthly_plans())
+            return {'data': result, 'workspaceId': request.state.workspace_id}
         except Exception as error:
             raise translate(error) from error
 

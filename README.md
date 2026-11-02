@@ -1,4 +1,4 @@
-# Finance Core 3.10.0
+# Finance Core 3.10.2
 
 A local-first finance workbench for Investment and Living records. FC owns financial rules, exact calculations and each Vault's SQLite; it runs without FRAG, model providers or external financial services.
 
@@ -51,6 +51,29 @@ The API listens at `127.0.0.1:8788`; OpenAPI is at `http://127.0.0.1:8788/docs`.
 
 Keep the same secret in your password manager and set it in the launch shell. The example is a placeholder, not a usable secret; `.env.example` lists supported variables and is **not loaded automatically**. Optional `FINANCE_CORE_DATA_ROOT` selects the storage root; the default is ignored `.local-data/v3`. Startup does not attach an external Vault or import personal files. [Environment details](docs/md/01-fc-v3-api-env-loading.md).
 
+### Windows launcher
+
+After completing first use and creating the Registry, run this once from the
+repository root to create a **Finance Core Launcher** desktop shortcut:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\install-launcher-shortcut.ps1
+```
+
+The launcher uses the existing backend environment and frontend dependencies.
+It checks the configured data root and requires an existing Registry; it does
+not create or switch a Vault. An unset data root uses `.local-data/v3`.
+Resolve conflicting environment settings before starting. Existing credentials
+are used when unambiguous; an entered token is temporary and is passed only to
+the backend process. Browser sign-in remains separate.
+
+**Start** waits for both managed services before opening the browser. An occupied
+port blocks startup instead of adopting or stopping another process. **Stop** or
+closing the launcher asks for confirmation and stops its managed services;
+finish active saves first. If normal shutdown times out, force stop requires a
+second confirmation. The shortcut installer does not overwrite an existing
+shortcut.
+
 ## Usage
 
 With FC running, use a second PowerShell window to check the API:
@@ -67,6 +90,107 @@ complete. Keep the new Sandbox selected and define its commodities/accounts in
 - **Living → Accounts & balances:** choose **Record a balance**, confirm its actual date and inspect **Latest balances**. This does not create a Journal entry.
 
 Journal imports remain drafts until separately posted; forecasts do not post transactions.
+
+### Overview
+
+Choose a year, a month, or an inclusive date range. Currency offers each recorded
+currency and **All**; All displays every currency separately without FX conversion
+or mixed-currency totals, including when three or more currencies are present.
+Five readouts distinguish Living balance, Living assets, Living liabilities,
+Investment cash and planned net. Hover a readout to inspect its formula using
+account, asset and plan titles rather than amounts. Living is green; Investment
+is blue. Each currency has account-history lines, account-share bars, scheduled
+cash flow and recorded-amount charts. The line chart has its own account selector
+(one to five lines, including totals), date hover and arrow-key inspection.
+Switch recorded amounts between mean, sum and sample variance. Full timestamps, coverage,
+statistics and unavailable performance inputs are under **Data & calculations**;
+month-end reconciliation remains separately expandable.
+
+The selected period controls scheduled plan occurrences, individual
+balance observations and posted entry amounts. Living account subtotals add each
+account's latest recorded observation no later than the period's end; dates can
+differ, and these are not necessarily current balances. Investment ledger cash
+is measured through the period's end. Living Δ is the sum of the latest balance
+of every included account minus the sum of each account's preceding observation,
+using the same account set. It is neither period income nor the last chart step;
+missing or unconfirmed current/prior observations leave Δ unavailable. Investment
+Δ is the latest posted cash movement. Unsettled ended accounts remain visible as
+coverage gaps. Living assets include Living balance plus owned non-financial
+valuations, multiplied by ownership share and rounded to currency scale. Linked
+accounts are excluded from balance to prevent double counting. Monthly valuations
+are eligible only at month end; their months and missing coverage are disclosed.
+Purchase cost is never a missing valuation fallback. A configured reporting party
+limits Living ownership; unknown ownership is not silently confirmed.
+
+History uses the current account set, last-observed Living balances carried
+forward with missing/unconfirmed gaps, and posted Investment cash. Account-share
+bars require a complete positive group total with nonnegative parts; they never
+divide mixed currencies or incomplete subtotals. Living assets and liabilities
+are not added together, and Investment cash is not portfolio market value.
+The owner-only response adds `living.balance`, `living.totalAssets`, `formulas`
+and `history`; the existing `living.assets` account-only field is retained for
+compatibility. This does not change the official reader's scope or byte pin.
+
+The statistics describe the recorded amounts shown by their labels, not a
+return series. They use Decimal arithmetic and round the mean and sample
+variance with eight guard places beyond their input precision; sample variance
+requires two observations.
+Plan totals use the currently saved schedules, not historical plan versions.
+Sharpe and Treynor remain unavailable without suitable return, risk-free rate
+and benchmark observations. The largest entry is selected within one currency;
+a posted entry amount is its total debit valuation, not profit or loss.
+
+## Private access from another PC
+
+The optional private mode serves the built FC UI and API from **one** host and
+one Registry. The second PC uses a browser; it does not open or synchronize the
+SQLite files. The host must remain awake and running. This is not offline
+replication, live collaborative editing or a backup. Only synthetic, single-host
+tests have been performed; a real two-device connection remains unverified.
+
+1. Back up the Vault separately, finish active work and stop any other FC writer
+   for the same data root. Keep the Registry and Vault on the host's local disk.
+2. Review and separately install [Tailscale for Windows](https://tailscale.com/download/windows)
+   on both trusted devices, sign in to the same private tailnet, approve the
+   devices if required, and restrict access with the tailnet policy.
+   Enable MagicDNS and HTTPS certificates if necessary. Certificate Transparency
+   records the host's DNS name publicly. Do not enable Funnel, expose the SQLite
+   files or forward the backend to the public internet. Tailscale has separate
+   terms and is not bundled or installed by FC.
+3. Build the matching frontend with `npm.cmd run build`. Configure the existing
+   FC data root and a unique random admin credential of at least 32 characters
+   in the host's launch environment. Do not put credentials or private URLs in
+   Git. Set `FINANCE_CORE_REMOTE_ORIGIN` to the exact private HTTPS origin,
+   for example `https://<machine>.<tailnet>.ts.net`, without a port or path.
+4. From the project root, start the single backend on loopback with proxy
+   headers disabled:
+
+   ```powershell
+   uv run --offline --no-sync --project backend --cache-dir .tmp/uv-cache uvicorn finance_core.main:app --host 127.0.0.1 --port 8788 --no-proxy-headers
+   ```
+
+5. Inspect `tailscale serve status` before changing an existing mapping. If the
+   HTTPS mapping is unused, configure private Serve forwarding:
+
+   ```powershell
+   tailscale serve status
+   tailscale serve --bg http://127.0.0.1:8788
+   tailscale serve status
+   ```
+
+   Do not replace an unrelated mapping. See the [Tailscale Serve documentation](https://tailscale.com/docs/reference/examples/serve).
+   Open the resulting private HTTPS URL on each device and sign in with the FC
+   admin credential. Verify with an empty synthetic Sandbox first; refresh the
+   other browser after a completed change.
+
+Private mode requires the configured host, a loopback proxy and the exact HTTPS
+browser origin for admin mutations. The remote session cookie is Secure,
+HttpOnly and SameSite=Strict. Each remote browser can see the financial data and
+perform owner operations; use trusted devices only. FRAG connection creation
+remains host-local. To disable private mode, stop the FC process, remove the
+specific Serve mapping after reviewing its status, unset
+`FINANCE_CORE_REMOTE_ORIGIN`, and restart normally. Do not replace or remove
+unrelated Serve mappings.
 
 ## Update
 
@@ -98,7 +222,7 @@ docs/release/          Released OpenAPI contracts and pinned reader archives
 docs/architecture/     Architecture diagram and local viewer
 ```
 
-Ignored `.local-data/`, `.local-acceptance/`, `test/`, `private/` and `.tmp/` are not distributable source. Build output is `dist/v3.10.0/`.
+Ignored `.local-data/`, `.local-acceptance/`, `test/`, `private/` and `.tmp/` are not distributable source. Build output is `dist/v3.10.2/`.
 
 ## Data and access boundaries
 
@@ -122,9 +246,9 @@ Ignored `.local-data/`, `.local-acceptance/`, `test/`, `private/` and `.tmp/` ar
 
 In **Settings → Connect FRAG**, choose one Vault and a read-only range, then copy its private connection configuration. In VS Code, use **FRAG: Connect Finance Core**, check the connection and explicitly authorize the smaller evidence selection. Never give FRAG the owner token or direct SQLite access.
 
-Compatible versions: **FC product/API 3.10.0 · reader 1.10.0 · protocol 2 · FRAG 1.13.4**. Existing byte-pinned reader archives are unchanged.
+Compatible versions: **FC product 3.10.2 · API 3.11.0 · reader 1.11.0 · protocol 2 · FRAG 1.14.2**. Earlier byte-pinned reader archives are unchanged. The Overview remains owner-only and is not exposed to FRAG.
 
-[Reader access and authorization](docs/md/12-financial-reader-access.md) · [Plugin contract](docs/md/02-frag-finance-core-plugin.md) · [OpenAPI](docs/release/finance-core-v3.10.0-openapi.json)
+[Reader access and authorization](docs/md/12-financial-reader-access.md) · [Plugin contract](docs/md/02-frag-finance-core-plugin.md) · [OpenAPI](docs/release/finance-core-v3.10.2-openapi.json)
 
 ## Verify and build
 
@@ -137,9 +261,19 @@ npm.cmd run check:release
 uv run --offline --no-sync --project backend --cache-dir .tmp/uv-cache python tools/build_frag_plugin.py --check
 ```
 
+On Windows, verify the launcher separately using Windows PowerShell 5.1:
+
+```powershell
+powershell.exe -NoProfile -STA -File .\tools\tests\windows-launcher.tests.ps1
+powershell.exe -NoProfile -STA -File .\tools\tests\windows-launcher-ui.tests.ps1
+powershell.exe -NoProfile -STA -File .\tools\tests\windows-launcher-shortcut.tests.ps1
+```
+
 Choose a fresh repository-local pytest base directory. Browser helpers must target an isolated synthetic API, never a personal Vault or the user's browser profile. Automated tests, build success, visual review and live acceptance are separate checks.
 
 [Architecture preview](docs/architecture/finance-core-overview/finance-core-overview-light-2048.png) · [Editable diagram](docs/architecture/finance-core-overview/finance-core-overview.archify.json) · [Local viewer](docs/architecture/finance-core-overview/finance-core-overview.html)
+
+[Overview amount chart](docs/architecture/overview-amount-chart/overview-amount-chart.html) · Synthetic documentation example using the FC UI palette; values are not a personal Vault snapshot.
 
 ## Contributing
 

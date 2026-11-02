@@ -1,17 +1,21 @@
 from __future__ import annotations
 
 import json
+import ipaddress
 import os
 import re
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 
+from finance_core import __version__
 from finance_core.api_v3 import create_v3_routers
 from finance_core.registry import Registry
 
@@ -19,6 +23,39 @@ from finance_core.registry import Registry
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_DATA_ROOT = ROOT / ".local-data" / "v3"
 COMMIT_PATTERN = re.compile(r"^[0-9a-fA-F]{7,64}$")
+TAILNET_HOST = re.compile(r'^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.){2}ts\.net$')
+PUBLIC_FRONTEND_FILES = {'index.html', 'LICENSE.txt', 'THIRD-PARTY-NOTICES.txt', 'REACT-BITS-LICENSE.txt',
+                         'branding/logo.svg', 'branding/favicon-fincr.svg', 'branding/launcher-logo.png',
+                         'branding/launcher-icon.ico'}
+
+
+class PrivateFrontend(StaticFiles):
+    async def get_response(self, path: str, scope):
+        public_path = path.replace(os.sep, '/')
+        if public_path not in {'', '.'} | PUBLIC_FRONTEND_FILES and not re.fullmatch(r'assets/[A-Za-z0-9_.-]+\.(?:js|css)', public_path):
+            raise HTTPException(status_code=404)
+        candidate = Path(self.directory)
+        for part in ('index.html' if public_path in {'', '.'} else public_path).split('/'):
+            candidate /= part
+            try:
+                info = candidate.lstat()
+            except FileNotFoundError:
+                break
+            if candidate.is_symlink() or getattr(info, 'st_file_attributes', 0) & 0x400 or (candidate.is_file() and info.st_nlink > 1):
+                raise HTTPException(status_code=404)
+        return await super().get_response(path, scope)
+
+
+def private_origin(value: str) -> str:
+    try:
+        parts = urlsplit(value)
+        host = parts.hostname or ''
+        if (parts.scheme != 'https' or parts.netloc != host or not TAILNET_HOST.fullmatch(host)
+                or parts.path not in {'', '/'} or parts.query or parts.fragment):
+            raise ValueError()
+    except ValueError as error:
+        raise ValueError('Private access requires an exact HTTPS Tailscale machine origin.') from error
+    return 'https://' + host
 
 
 def error_payload(code: str, message: str, request_id: str, issues: list[dict[str, Any]] | None = None) -> dict[str, Any]:
@@ -52,9 +89,20 @@ def create_app(
     admin_token: str | None = None,
     build_commit: str | None = None,
     release_commit: str | None = None,
+    remote_origin: str | None = None,
 ) -> FastAPI:
     configured_data_root = data_root if data_root is not None else os.environ.get("FINANCE_CORE_DATA_ROOT", str(DEFAULT_DATA_ROOT))
     configured_admin_token = admin_token if admin_token is not None else os.environ.get("FINANCE_CORE_ADMIN_TOKEN", "")
+    requested_origin = remote_origin if remote_origin is not None else os.environ.get('FINANCE_CORE_REMOTE_ORIGIN', '')
+    configured_origin = private_origin(requested_origin) if requested_origin else None
+    if configured_origin and len(configured_admin_token) < 32:
+        raise ValueError('Private access requires an admin credential of at least 32 characters.')
+    web_root = ROOT / 'dist' / f'v{__version__}'
+    if configured_origin and not (web_root / 'index.html').is_file():
+        raise ValueError('Build the matching frontend before enabling private access.')
+    if configured_origin and any(path.is_symlink() or getattr(path.lstat(), 'st_file_attributes', 0) & 0x400
+                                 for path in (web_root.parent, web_root, web_root / 'index.html')):
+        raise ValueError('Private frontend paths must not be links or reparse points.')
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -67,10 +115,11 @@ def create_app(
 
     app = FastAPI(
         title="Finance Core API",
-        version="3.10.0",
+        version=__version__,
         description="Local-first deterministic finance domain and multi-vault data service.",
         lifespan=lifespan,
     )
+    app.state.remote_origin = configured_origin
     app.state.build_commit = public_commit(
         build_commit if build_commit is not None else os.environ.get("FINANCE_CORE_BUILD_COMMIT")
     )
@@ -84,6 +133,8 @@ def create_app(
     app.include_router(create_personal_router())
     from finance_core.api_reader import create_reader_router
     app.include_router(create_reader_router())
+    if configured_origin:
+        app.mount('/', PrivateFrontend(directory=web_root, html=True, follow_symlink=False), name='private-frontend')
 
     original_openapi = app.openapi
 
@@ -116,8 +167,28 @@ def create_app(
     async def workspace_response_contract(request: Request, call_next):
         request_id = str(uuid4())
         request.state.request_id = request_id
+        if configured_origin:
+            try:
+                peer = ipaddress.ip_address(request.client.host if request.client else '')
+                authority = request.headers.get('host', '').lower()
+                parsed_host = urlsplit('//' + authority)
+                host = parsed_host.hostname or ''
+                _ = parsed_host.port
+                if parsed_host.username or parsed_host.password or parsed_host.path or parsed_host.query or parsed_host.fragment:
+                    raise ValueError('Invalid host header.')
+                if host == urlsplit(configured_origin).hostname and authority not in {host, host + ':443'}:
+                    raise ValueError('Invalid private host.')
+            except ValueError:
+                peer, host = None, ''
+            if not peer or not peer.is_loopback or host not in {'127.0.0.1', 'localhost', '::1', urlsplit(configured_origin).hostname}:
+                return JSONResponse(error_payload('PRIVATE_ACCESS_DENIED', 'Private access requires the configured host and a loopback proxy.', request_id), status_code=403)
         response = await call_next(request)
         response.headers["X-Request-ID"] = request_id
+        if configured_origin:
+            response.headers['Cache-Control'] = 'no-store'
+            response.headers['X-Content-Type-Options'] = 'nosniff'
+            response.headers['Referrer-Policy'] = 'no-referrer'
+            response.headers['Content-Security-Policy'] = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
         workspace_id = getattr(request.state, "workspace_id", None)
         if workspace_id is None:
             return response

@@ -22,9 +22,11 @@ def income(identifier, day, amount):
 def test_explicit_cutoff_reads_one_partial_month_without_inventing_history(tmp_path):
     with client(tmp_path) as api:
         seed(api)
+        # A decimal point keeps this privacy sentinel out of random UUIDs/hashes.
+        later_amount = '999.01'
         for identifier, day, amount in [
             ('prior', '2026-07-31', '100'), ('first', '2026-08-01', '12.34'),
-            ('cutoff', '2026-08-18', '3.21'), ('later', '2026-08-19', '999'),
+            ('cutoff', '2026-08-18', '3.21'), ('later', '2026-08-19', later_amount),
         ]:
             create_and_post(api, income(identifier, day, amount))
         assert api.post('/api/v2/journal-entry-drafts', json=income('pending', '2026-08-17', '500')).status_code == 201
@@ -47,11 +49,11 @@ def test_explicit_cutoff_reads_one_partial_month_without_inventing_history(tmp_p
         assert report['coverage']['unrecordedDays'] == 'unknown'
         assert report['coverage']['activityBasis'] == 'posted-journal-only'
         assert body == api.get(path).json()
-        for private in ('PRIVATE', 'cash-cny', 'first-cash', 'pending', '999'):
+        for private in ('PRIVATE', 'cash-cny', 'first-cash', 'pending', later_amount):
             assert private not in response.text
         # The completed three-month API is unchanged, not repurposed as an MTD read.
         previous = api.get('/api/v2/reports/monthly-review?month=2026-08').json()['data']
-        assert len(previous['months']) == 3 and previous['months'][2]['currencies'][0]['income'] == '1014.55'
+        assert len(previous['months']) == 3 and previous['months'][2]['currencies'][0]['income'] == '1014.56'
 
 
 def test_decimal_axes_and_internal_transfers_are_not_income_or_duplicate_flows(tmp_path):

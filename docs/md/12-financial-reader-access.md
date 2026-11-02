@@ -1,4 +1,4 @@
-# Financial-read access · API 3.10.0
+# Financial-read access · API 3.11.0
 
 ## User flow
 
@@ -108,7 +108,7 @@ Revision binds the exact emitted projection, not request time or the token. The 
 
 ## Versions, storage and rollback
 
-FC product/API **3.10.0**, official reader **1.10.0 / protocol 2**, minimum FRAG Host **1.13.4**. The [reader artifact contract](02-frag-finance-core-plugin.md) records exact bytes; no floating latest.
+FC product **3.10.2** / API **3.11.0**, official reader **1.11.0 / protocol 2**, synchronized FRAG Host **1.14.2**. The reader manifest's protocol minimum is 1.13.4, but older hosts retain their own exact pins and cannot accept this archive without an update. The [reader artifact contract](02-frag-finance-core-plugin.md) records exact bytes; no floating latest.
 
 Financial ledger schema remains **3**; existing records, debt history and dates are unchanged. Registry schema version remains **1** with an additive `access_token_read_grants` child table created atomically only when an owner explicitly creates the first dedicated token. Startup and legacy-token use do not create it. Tokens are control-plane state, not data imported into a Vault backup.
 

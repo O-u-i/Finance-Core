@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Any, AsyncIterator, Literal
 from uuid import uuid4
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Body, Cookie, Depends, Header, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
@@ -77,6 +78,12 @@ def bearer_secret(authorization: str | None) -> str | None:
 
 def require_local_origin(request: Request) -> None:
     origin = request.headers.get("origin")
+    remote = getattr(request.app.state, 'remote_origin', None)
+    host = urlsplit('//' + request.headers.get('host', '')).hostname
+    if remote and host == urlsplit(remote).hostname:
+        if origin != remote:
+            raise HTTPException(403, detail={"code": "ORIGIN_DENIED", "message": "Session operations require the configured private origin."})
+        return
     if origin and origin not in {"http://127.0.0.1:5174", "http://localhost:5174", "http://127.0.0.1:8788", "http://localhost:8788"}:
         raise HTTPException(403, detail={"code": "ORIGIN_DENIED", "message": "Session operations require a trusted local origin."})
 
@@ -160,10 +167,10 @@ def create_v3_routers(admin_token: str) -> tuple[APIRouter, APIRouter]:
             "status": "ok",
             "service": "finance-core",
             "serviceVersion": __version__,
-            "apiVersion": "3.10.0",
+            "apiVersion": "3.11.0",
             "ledgerSchemaVersion": 3,
             "registrySchemaVersion": REGISTRY_SCHEMA_VERSION,
-            "supportedApiVersions": ["3.0.0", "3.1.0", "3.1.1", "3.2.0", "3.3.0", "3.4.0", "3.5.0", "3.6.0", "3.7.0", "3.8.0", "3.9.0", "3.10.0"],
+            "supportedApiVersions": ["3.0.0", "3.1.0", "3.1.1", "3.2.0", "3.3.0", "3.4.0", "3.5.0", "3.6.0", "3.7.0", "3.8.0", "3.9.0", "3.10.0", "3.11.0"],
             "buildCommit": request.app.state.build_commit,
             "releaseCommit": request.app.state.release_commit,
             "capabilities": [
@@ -184,7 +191,8 @@ def create_v3_routers(admin_token: str) -> tuple[APIRouter, APIRouter]:
         except PermissionError as error:
             raise HTTPException(401, detail={"code": "AUTH_REQUIRED", "message": str(error)}) from error
         response.set_cookie(
-            SESSION_COOKIE, secret, httponly=True, samesite="strict", secure=False,
+            SESSION_COOKIE, secret, httponly=True, samesite="strict",
+            secure=bool(request.app.state.remote_origin and request.headers.get('origin') == request.app.state.remote_origin),
             max_age=12 * 60 * 60, path="/api/v3",
         )
         return {"data": metadata}
@@ -429,6 +437,6 @@ def create_v3_routers(admin_token: str) -> tuple[APIRouter, APIRouter]:
         prefix="/api/v3/workspaces/{workspace_id}",
         dependencies=[Depends(workspace_context, scope="function")],
         service_version=__version__,
-        api_version="3.10.0",
+        api_version="3.11.0",
     )
     return router, scoped
