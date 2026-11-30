@@ -31,7 +31,7 @@ class ReaderGrant(ContractModel):
         import re
         if ((self.mode == 'selected') != bool(self.item_ids)
                 or len(set(self.item_ids)) != len(self.item_ids)
-                or any(not re.fullmatch(r'(?:account|asset|plan|arrangement|transfer):[a-f0-9]{32}|report:(?:monthly-review|month-to-date|economic-evidence)', item) for item in self.item_ids)):
+                or any(not re.fullmatch(r'(?:account|asset|plan|arrangement|transfer):[a-f0-9]{32}|portfolio-review:[a-f0-9]{64}|report:(?:monthly-review|month-to-date|economic-evidence)', item) for item in self.item_ids)):
             raise ValueError('Select a range or distinct financial items.')
         return self
 
@@ -39,7 +39,7 @@ class ReaderGrant(ContractModel):
 class ReaderCatalogItem(ContractModel):
     id: str
     label: str
-    kind: Literal['account', 'asset', 'plan', 'arrangement', 'transfer', 'report']
+    kind: Literal['account', 'asset', 'plan', 'arrangement', 'transfer', 'report', 'portfolio-review']
     segment: Literal['living', 'investment'] | None
 
 
@@ -159,7 +159,7 @@ class CurrentAccessToken(ContractModel):
     actor_kind: Literal["token"] = Field(alias="actorKind")
     status: Literal["active"]
     workspace_ids: list[str] = Field(alias="workspaceIds")
-    scopes: list[Literal["ledger:read", "ledger:write"]]
+    scopes: list[Literal["ledger:read", "ledger:write", "portfolio-review:deliver"]]
     expires_at: str | None = Field(alias="expiresAt")
     read_grant: ReaderGrant | None = Field(default=None, alias='readGrant')
 

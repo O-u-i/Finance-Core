@@ -1,11 +1,11 @@
-# Financial-read access · API 3.11.0
+# Financial-read access · API 3.12.0
 
 ## User flow
 
 1. Open FC **Settings → Read-only connections** in an owner session.
 2. Choose one active Vault. **Selected items** opens a searchable list grouped by Reports, Investment, and Living. The other ranges include **Investment**, **Living**, and **All financial data**.
 3. Select **Create read-only connection**. For a local client, use the API address, Vault ID, and one-time token. For FRAG, expand **FRAG configuration**, then select **Copy FRAG configuration**. Initial FRAG record selection is empty.
-4. In VS Code: `Ctrl+Shift+P` → `FRAG: Connect Finance Core`. Paste/save in the prepared private `fc.env` opened in Notepad. FRAG's matching Host prepares the official reader automatically.
+4. With a matching Host, run `FRAG: Connect Finance Core` from the VS Code Command Palette. Save the configuration in the private `fc.env` opened by the Host.
 5. In FRAG Settings, **Check connection**, select a smaller subset, approve and **Save authorization**. Checking reads identity, permission and item names only, not financial reports.
 
 The configuration is shown once in the FC owner UI. It is cleared on navigation, Workspace switch or sign-out and never stored in browser storage. Keep the copied secret local; never paste it into chat, a Webview, Git, screenshots or logs. FC owner authentication is never passed to FRAG.
@@ -25,10 +25,10 @@ The configuration is shown once in the FC owner UI. It is cleared on navigation,
 
 | Mode | Authorization ceiling |
 | --- | --- |
-| `all` | Supported financial read projections in this one Vault, including future items and full-scope reports. |
+| `all` | Supported financial read projections in this one Vault, including future items and full-scope reports. Portfolio reviews require individual selection. |
 | `living` | Living accounts, assets, cash-flow plans and transfer observations, including future items. No whole-Journal or whole-Vault report. |
 | `investment` | Investment accounts/agreements and explicitly dated whole-Journal monthly/month-to-date reports. No Living or whole-Vault economic report. |
-| `selected` | Exact checked current item IDs. An explicitly checked report grants its named full aggregate scope. Unknown future IDs are rejected. |
+| `selected` | Checked current item IDs, including individually approved [portfolio reviews](13-portfolio-review-exchange.md). A checked report grants its named aggregate scope. Unknown future IDs are rejected. |
 
 Nonselected modes require empty `itemIds`; selected mode requires distinct valid IDs, at most 500. Exactly one Workspace and read-only scope are mandatory. Duplicate or invalid item requests issue no token. The token's date-independent range is the maximum; FRAG still explicitly selects records and report dates beneath it.
 
@@ -108,7 +108,7 @@ Revision binds the exact emitted projection, not request time or the token. The 
 
 ## Versions, storage and rollback
 
-FC product **3.10.2** / API **3.11.0**, official reader **1.11.0 / protocol 2**, synchronized FRAG Host **1.14.2**. The reader manifest's protocol minimum is 1.13.4, but older hosts retain their own exact pins and cannot accept this archive without an update. The [reader artifact contract](02-frag-finance-core-plugin.md) records exact bytes; no floating latest.
+FC product **3.12.0** / API **3.12.0** pairs with official reader **1.12.0 / protocol 2**. The current FRAG Host still pins reader **1.11.0** / API **3.11.0**. A matching Host update is required. The [reader artifact contract](02-frag-finance-core-plugin.md) records the exact archive hash.
 
 Financial ledger schema remains **3**; existing records, debt history and dates are unchanged. Registry schema version remains **1** with an additive `access_token_read_grants` child table created atomically only when an owner explicitly creates the first dedicated token. Startup and legacy-token use do not create it. Tokens are control-plane state, not data imported into a Vault backup.
 

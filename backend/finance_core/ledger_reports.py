@@ -80,30 +80,34 @@ def holdings(repo: LedgerRepository) -> list[dict[str, Any]]:
             "SELECT * FROM price_quotes_v2 WHERE commodity_code=? AND quote_commodity_code=? ORDER BY as_of DESC,id DESC LIMIT 1",
             (row["commodity_code"], row["cost_commodity_code"]),
         ).fetchone()
-        market_value = None
-        unrealized = None
-        if quote:
-            cost_commodity = repo.get_commodity(row["cost_commodity_code"])
-            assert cost_commodity is not None
-            market_value_decimal = quantize(decimal_mul(Decimal(row["remaining_units"]), Decimal(quote["price"])), cost_commodity.scale)
-            market_value = canonical_decimal(market_value_decimal)
-            unrealized = canonical_decimal(decimal_sub(market_value_decimal, Decimal(row["remaining_cost"])))
-        result.append({
-            "lotId": row["id"],
-            "accountId": row["account_id"],
-            "commodityCode": row["commodity_code"],
-            "acquiredDate": row["acquired_date"],
-            "originalUnits": row["original_units"],
-            "remainingUnits": row["remaining_units"],
-            "originalCost": row["original_cost"],
-            "remainingCost": row["remaining_cost"],
-            "costCommodityCode": row["cost_commodity_code"],
-            "latestPrice": quote["price"] if quote else None,
-            "priceAsOf": quote["as_of"] if quote else None,
-            "marketValue": market_value,
-            "unrealizedPnL": unrealized,
-        })
+        result.append(valued_holding(repo, row, quote))
     return result
+
+
+def valued_holding(repo: LedgerRepository, row, quote) -> dict[str, Any]:
+    market_value = None
+    unrealized = None
+    if quote:
+        cost_commodity = repo.get_commodity(row["cost_commodity_code"])
+        assert cost_commodity is not None
+        value = quantize(decimal_mul(Decimal(row["remaining_units"]), Decimal(quote["price"])), cost_commodity.scale)
+        market_value = canonical_decimal(value)
+        unrealized = canonical_decimal(decimal_sub(value, Decimal(row["remaining_cost"])))
+    return {
+        "lotId": row["id"],
+        "accountId": row["account_id"],
+        "commodityCode": row["commodity_code"],
+        "acquiredDate": row["acquired_date"],
+        "originalUnits": row["original_units"],
+        "remainingUnits": row["remaining_units"],
+        "originalCost": row["original_cost"],
+        "remainingCost": row["remaining_cost"],
+        "costCommodityCode": row["cost_commodity_code"],
+        "latestPrice": quote["price"] if quote else None,
+        "priceAsOf": quote["as_of"] if quote else None,
+        "marketValue": market_value,
+        "unrealizedPnL": unrealized,
+    }
 
 
 def dashboard(repo: LedgerRepository) -> dict[str, Any]:

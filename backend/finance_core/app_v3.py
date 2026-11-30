@@ -133,6 +133,8 @@ def create_app(
     app.include_router(create_personal_router())
     from finance_core.api_reader import create_reader_router
     app.include_router(create_reader_router())
+    from finance_core.api_portfolio_review import create_portfolio_review_router
+    app.include_router(create_portfolio_review_router())
     if configured_origin:
         app.mount('/', PrivateFrontend(directory=web_root, html=True, follow_symlink=False), name='private-frontend')
 
@@ -146,7 +148,7 @@ def create_app(
                 "type": "http",
                 "scheme": "bearer",
                 "bearerFormat": "FC access token",
-                "description": "Workspace-limited access token. Required ledger scope is declared per operation.",
+                "description": "Workspace-limited access token. Required scope is declared per operation.",
             },
             "SessionCookie": {
                 "type": "apiKey",

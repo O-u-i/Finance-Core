@@ -88,7 +88,7 @@ def test_openapi_names_responses_and_declares_security_scopes_and_errors(tmp_pat
     api = authenticated_client(tmp_path)
     try:
         schema = api.get("/openapi.json").json()
-        assert schema["info"]["version"] == "3.10.2"
+        assert schema["info"]["version"] == "3.12.0"
         schemes = schema["components"]["securitySchemes"]
         assert schemes["BearerAccessToken"]["scheme"] == "bearer"
         assert schemes["SessionCookie"] == {
@@ -111,6 +111,12 @@ def test_openapi_names_responses_and_declares_security_scopes_and_errors(tmp_pat
                 if operation.get('x-fc-required-actor') == 'owner-session':
                     assert operation['security'] == [{'SessionCookie':[]}]
                     assert 'x-fc-required-scope' not in operation
+                elif path.startswith('/api/v3/workspaces/{workspace_id}/portfolio-reviews'):
+                    expected_security = [{"BearerAccessToken": []}]
+                    if method == 'get':
+                        expected_security.append({"SessionCookie": []})
+                    assert operation["security"] == expected_security
+                    assert operation["x-fc-required-scope"] == "portfolio-review:deliver"
                 else:
                     assert operation["security"] == [{"BearerAccessToken": []}, {"SessionCookie": []}]
                     assert operation["x-fc-required-scope"] == expected_scope, (path, operation["operationId"])
@@ -152,8 +158,9 @@ def test_health_exposes_only_commit_shaped_release_metadata(tmp_path: Path):
         health = api.get("/api/v3/health").json()
         assert health["buildCommit"] == "a" * 40
         assert health["releaseCommit"] == "b" * 40
-        assert health["serviceVersion"] == "3.10.2"
-        assert health["apiVersion"] == "3.11.0"
+        assert health["serviceVersion"] == "3.12.0"
+        assert health["apiVersion"] == "3.12.0"
+        assert "portfolio-review-v1" in health["capabilities"]
 
 
 def test_single_holding_is_scoped_and_hidden_across_workspaces(tmp_path: Path):

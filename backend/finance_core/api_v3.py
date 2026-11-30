@@ -10,7 +10,7 @@ from fastapi import APIRouter, Body, Cookie, Depends, Header, HTTPException, Req
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
-from finance_core import __version__
+from finance_core import API_VERSION, __version__
 from finance_core.api_v2 import create_v2_router
 from finance_core.contracts_v3 import (
     BEARER_OR_SESSION_SECURITY,
@@ -110,11 +110,11 @@ def require_admin(actor: Actor = Depends(authenticate)) -> Actor:
     return actor
 
 
-def authorize_workspace(store: Registry, workspace_id: str, actor: Actor, *, write: bool) -> dict[str, Any]:
+def authorize_workspace(store: Registry, workspace_id: str, actor: Actor, *, write: bool, scope: str | None = None) -> dict[str, Any]:
     workspace = store.get_workspace(workspace_id)
     if workspace is None or (not actor.is_admin and workspace_id not in actor.workspace_ids) or workspace['status'] == 'quarantined':
         raise HTTPException(404, detail={'code': 'WORKSPACE_NOT_FOUND', 'message': 'Workspace was not found.'})
-    scope = 'ledger:write' if write else 'ledger:read'
+    scope = scope or ('ledger:write' if write else 'ledger:read')
     if not actor.is_admin and scope not in actor.scopes:
         raise HTTPException(403, detail={'code': 'TOKEN_SCOPE_DENIED', 'message': f'{scope} scope is required.'})
     if write and workspace['status'] == 'archived':
@@ -167,16 +167,16 @@ def create_v3_routers(admin_token: str) -> tuple[APIRouter, APIRouter]:
             "status": "ok",
             "service": "finance-core",
             "serviceVersion": __version__,
-            "apiVersion": "3.11.0",
+            "apiVersion": API_VERSION,
             "ledgerSchemaVersion": 3,
             "registrySchemaVersion": REGISTRY_SCHEMA_VERSION,
-            "supportedApiVersions": ["3.0.0", "3.1.0", "3.1.1", "3.2.0", "3.3.0", "3.4.0", "3.5.0", "3.6.0", "3.7.0", "3.8.0", "3.9.0", "3.10.0", "3.11.0"],
+            "supportedApiVersions": ["3.0.0", "3.1.0", "3.1.1", "3.2.0", "3.3.0", "3.4.0", "3.5.0", "3.6.0", "3.7.0", "3.8.0", "3.9.0", "3.10.0", "3.11.0", API_VERSION],
             "buildCommit": request.app.state.build_commit,
             "releaseCommit": request.app.state.release_commit,
             "capabilities": [
                 "workspace-vaults", "workspace-scoped-api", "scoped-access-tokens",
                 "reversible-business-cud", "reversible-workspace-quarantine",
-                "decimal-strings", "aggregate-ledger", "linked-reversal",
+                "decimal-strings", "aggregate-ledger", "linked-reversal", "portfolio-review-v1",
             ],
         }
 
@@ -340,8 +340,11 @@ def create_v3_routers(admin_token: str) -> tuple[APIRouter, APIRouter]:
                 if len(payload.workspace_ids) != 1 or set(payload.scopes) != {'ledger:read'}:
                     raise ValueError('Financial read grants require one Vault and read-only access.')
                 from finance_core.reader_reports import catalog
+                from finance_core.portfolio_review_store import review_items
                 async with ledger_context(registry(request), payload.workspace_ids[0], actor, write=False) as (_, handle):
-                    available = {item['id'] for item in catalog(handle.connection, {'mode': 'all', 'itemIds': []})['items']}
+                    grant = payload.read_grant.model_dump(by_alias=True)
+                    reviews = review_items(registry(request), payload.workspace_ids[0], grant)
+                    available = {item['id'] for item in catalog(handle.connection, grant, reviews=reviews)['items']}
                     if not set(payload.read_grant.item_ids).issubset(available):
                         raise ValueError('Selected financial items are no longer available; refresh Settings.')
             metadata, secret = registry(request).create_access_token(
@@ -437,6 +440,6 @@ def create_v3_routers(admin_token: str) -> tuple[APIRouter, APIRouter]:
         prefix="/api/v3/workspaces/{workspace_id}",
         dependencies=[Depends(workspace_context, scope="function")],
         service_version=__version__,
-        api_version="3.11.0",
+        api_version=API_VERSION,
     )
     return router, scoped

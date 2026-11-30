@@ -1,3 +1,4 @@
 """Finance Core public package."""
 
-__version__ = "3.10.2"
+__version__ = "3.12.0"
+API_VERSION = "3.12.0"

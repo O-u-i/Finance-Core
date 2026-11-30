@@ -18,10 +18,10 @@ const modes = {
   selected: 'Only items you select below.',
   investment: 'Includes future Investment items and whole-Journal reports.',
   living: 'Includes future Living items.',
-  all: 'Includes current and future financial data in this Vault, including whole-Vault reports.',
+  all: 'Includes current and future financial records and whole-Vault reports. Portfolio reviews require individual selection.',
 };
 const groups = ['Reports', 'Investment', 'Living', 'Other items'];
-const kindLabels = { account: 'Account', arrangement: 'Agreement', asset: 'Asset', plan: 'Cash-flow plan', transfer: 'Transfer totals' };
+const kindLabels = { account: 'Account', arrangement: 'Agreement', asset: 'Asset', plan: 'Cash-flow plan', transfer: 'Transfer totals', 'portfolio-review': 'Portfolio review' };
 
 function itemGroup(item) {
   if (item.kind === 'report') return 'Reports';

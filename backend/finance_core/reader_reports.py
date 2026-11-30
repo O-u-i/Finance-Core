@@ -27,7 +27,7 @@ def item_key(kind, identity):
     return kind + ':' + sha256((kind + '\0' + identity).encode('utf-8')).hexdigest()[:32]
 
 
-def catalog(connection, grant):
+def catalog(connection, grant, *, reviews=()):
     if schema_version(connection) != 3:
         raise ValueError('Financial read setup requires ledger schema 3; no automatic migration is performed.')
     snapshot = PersonalFinanceSnapshot(connection)
@@ -52,6 +52,7 @@ def catalog(connection, grant):
     elif grant['mode'] == 'selected':
         allowed = set(grant['itemIds'])
         items = [item for item in items if item['id'] in allowed]
+    items.extend(reviews)
     if len(items) > 500 or len(json.dumps(items, ensure_ascii=False).encode()) > 60 * 1024:
         raise ValueError('The financial item catalog exceeds its safe display capacity; choose a narrower read grant.')
     return {'schemaVersion': 1, 'readGrant': grant, 'items': sorted(items, key=lambda item: (item['label'].casefold(), item['id']))}
@@ -62,6 +63,8 @@ def permits_path(grant, suffix, method):
         return False
     if suffix == '/reader/catalog' or suffix.startswith('/reader/items/'):
         return True  # Item membership is revalidated inside the read transaction.
+    if suffix.startswith('/reader/portfolio-reviews/'):
+        return grant['mode'] == 'selected' and 'portfolio-review:' + suffix.rsplit('/', 1)[-1] in grant['itemIds']
     for name in REPORTS:
         if suffix == '/reports/' + name:
             return (grant['mode'] == 'all' or (grant['mode'] == 'investment' and name != 'economic-evidence')

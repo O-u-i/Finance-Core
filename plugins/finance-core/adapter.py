@@ -1,4 +1,4 @@
-"""Optional FRAG protocol 2 adapter for Finance Core API 3.11.0.
+"""Optional FRAG protocol 2 adapter for Finance Core API 3.12.0.
 
 The legacy read hook remains available. FRAG loads this module; FC does not.
 """
@@ -16,11 +16,11 @@ import httpx
 from fastapi import APIRouter, HTTPException, Query
 
 PREFIX = "/api/plugins/finance-core"
-API_VERSION = "3.11.0"
+API_VERSION = "3.12.0"
 RECORD_ID = re.compile(r"^(?:(entry|draft):([A-Za-z0-9][A-Za-z0-9._-]{0,127})|monthly-review:([0-9]{4}-(?:0[1-9]|1[0-2]))|economic-evidence:([0-9]{4}-[0-9]{2}-[0-9]{2}):([0-9]{4}-[0-9]{2}-[0-9]{2})|month-to-date:([0-9]{4}-[0-9]{2}-[0-9]{2}))$")
 WORKSPACE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 MAX_RECORDS = 10
-FINANCIAL_ITEM = re.compile(r'^(?:account|asset|plan|arrangement|transfer):[a-f0-9]{32}$')
+FINANCIAL_ITEM = re.compile(r'^(?:(?:account|asset|plan|arrangement|transfer):[a-f0-9]{32}|portfolio-review:[a-f0-9]{64})$')
 REPORT_ITEM = re.compile(r'^report:(?:monthly-review|month-to-date|economic-evidence)$')
 _configuration = None
 
@@ -133,7 +133,7 @@ def _check_health(client: httpx.Client) -> None:
     health = _get(client, "/api/v3/health")
     if (health.get("status") != "ok" or health.get("service") != "finance-core"
             or health.get("apiVersion") != API_VERSION):
-        raise FcIncompatible("Finance Core API 3.11.0 is required.")
+        raise FcIncompatible(f"Finance Core API {API_VERSION} is required.")
 
 
 def _workspaces(client: httpx.Client) -> dict[str, dict]:
@@ -333,6 +333,7 @@ def _reader_catalog(client, workspace_id):
                 or item['kind'] != item['id'].split(':')[0]
                 or not isinstance(item['label'], str) or not 1 <= len(item['label']) <= 500
                 or item['segment'] not in {'living', 'investment', None}
+                or (item['kind'] == 'portfolio-review' and (item['segment'] != 'investment' or grant['mode'] != 'selected'))
                 or (grant['mode'] in {'living', 'investment'} and item['segment'] != grant['mode'])
                 or (grant['mode'] == 'selected' and item['id'] not in grant['itemIds'])):
             raise FcUnavailable('Finance Core returned an invalid catalog item.')
@@ -453,12 +454,109 @@ def _financial_item(data, item_id):
     return data
 
 
+def _portfolio_review(data, workspace_id, item_id):
+    def require(condition):
+        if not condition:
+            raise FcUnavailable('Finance Core returned invalid portfolio review evidence.')
+
+    def shape(value, fields):
+        require(isinstance(value, dict) and set(value) == set(fields.split()))
+
+    def hashed(value):
+        return isinstance(value, str) and re.fullmatch('[a-f0-9]{64}', value) is not None
+
+    def amount(value):
+        return isinstance(value, str) and re.fullmatch(r'-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?', value) is not None
+
+    def day(value):
+        try:
+            return date.fromisoformat(value).isoformat() == value
+        except (TypeError, ValueError):
+            return False
+
+    shape(data, 'schemaVersion itemId label kind segment revision content coverage')
+    require(type(data['schemaVersion']) is int and data['schemaVersion'] == 1 and data['itemId'] == item_id
+            and data['kind'] == 'portfolio-review' and data['segment'] == 'investment' and hashed(data['revision']))
+    coverage = data['coverage']
+    shape(coverage, 'selectionOnly externalCompleteness financialAdviceReady')
+    require(coverage['selectionOnly'] is True and coverage['externalCompleteness'] == 'unknown'
+            and coverage['financialAdviceReady'] is False)
+    content = data['content']
+    shape(content, 'receipt summary outcome')
+    receipt, summary, outcome = (content[key] for key in ('receipt', 'summary', 'outcome'))
+    shape(receipt, 'id contract requestSha256 planSha256 protocolSha256 reconciliationSha256 asOf approvedAt receivedAt')
+    shape(summary, 'schema_version contract recipient pl_target_version vault plan_sha256 protocol_sha256 reconciliation_sha256 '
+          'as_of checkpoints counts deposit_divergences fc_gap_checkpoints unresolved_fc_gap_checkpoints limits')
+    require(item_id == 'portfolio-review:' + str(receipt['id']) and hashed(receipt['id'])
+            and receipt['contract'] == summary['contract'] == 'pl-nonaccounting-review-summary-v1'
+            and type(summary['schema_version']) is int and summary['schema_version'] == 1
+            and summary['recipient'] == 'Finance Core' and summary['pl_target_version'] == '0.6.0'
+            and summary['vault'] == workspace_id and day(summary['as_of']) and summary['as_of'] == receipt['asOf']
+            and summary['limits'] == ['non-accounting', 'no-pnl', 'no-holdings', 'human-attestations', 'no-orders'])
+    require(data['label'] == f"Portfolio review {receipt['asOf']} ({receipt['id'][:8]})")
+    for summary_key, receipt_key in (('plan_sha256', 'planSha256'), ('protocol_sha256', 'protocolSha256'),
+                                     ('reconciliation_sha256', 'reconciliationSha256')):
+        require(hashed(summary[summary_key]) and summary[summary_key] == receipt[receipt_key])
+    try:
+        approved, received = (datetime.fromisoformat(receipt[k]) for k in ('approvedAt', 'receivedAt'))
+        require(approved.utcoffset() is not None and received.utcoffset() is not None and approved <= received)
+    except (TypeError, ValueError):
+        require(False)
+    counts = summary['counts']
+    shape(counts, 'pending missing needs-evidence reconciled')
+    total = summary['checkpoints']
+    require(type(total) is int and 1 <= total <= 12
+            and all(type(n) is int and 0 <= n <= total for n in counts.values()) and sum(counts.values()) == total)
+    limit = counts['needs-evidence'] + counts['reconciled']
+    divergence, gaps, unresolved = (summary[k] for k in ('deposit_divergences', 'fc_gap_checkpoints',
+                                                         'unresolved_fc_gap_checkpoints'))
+    require(all(type(n) is int and 0 <= n <= limit for n in (divergence, gaps, unresolved)) and unresolved <= gaps)
+    summary_bytes = (json.dumps(summary, sort_keys=True, ensure_ascii=False, indent=2, allow_nan=False) + '\n').encode()
+    require(receipt['requestSha256'] == hashlib.sha256(summary_bytes).hexdigest())
+    shape(outcome, 'fromDate asOf holdingAccountIds realizedAccountIds valuationBasis holdings currencies externalCompleteness')
+    require(outcome['asOf'] == receipt['asOf'] and day(outcome['fromDate']) and outcome['fromDate'] <= outcome['asOf']
+            and outcome['valuationBasis'] == 'latest-recorded-same-currency-quote-through-as-of'
+            and outcome['externalCompleteness'] == 'unknown')
+    for key in ('holdingAccountIds', 'realizedAccountIds'):
+        ids = outcome[key]
+        require(isinstance(ids, list) and len(ids) <= 50 and all(isinstance(i, str) and 0 < len(i) <= 128 for i in ids)
+                and ids == sorted(set(ids)))
+    require(outcome['holdingAccountIds'] and not set(outcome['holdingAccountIds']).intersection(outcome['realizedAccountIds']))
+    require(isinstance(outcome['holdings'], list) and len(outcome['holdings']) <= 300 and isinstance(outcome['currencies'], list))
+    for lot in outcome['holdings']:
+        shape(lot, 'lotId accountId commodityCode acquiredDate originalUnits remainingUnits originalCost '
+              'remainingCost costCommodityCode latestPrice priceAsOf marketValue unrealizedPnL')
+        require(lot['accountId'] in outcome['holdingAccountIds'] and all(
+            isinstance(lot[k], str) and lot[k] for k in ('lotId', 'commodityCode', 'acquiredDate', 'costCommodityCode')))
+        require(all(amount(lot[k]) for k in ('originalUnits', 'remainingUnits', 'originalCost', 'remainingCost')))
+        if lot['latestPrice'] is None:
+            require(all(lot[k] is None for k in ('priceAsOf', 'marketValue', 'unrealizedPnL')))
+        else:
+            require(isinstance(lot['priceAsOf'], str)
+                    and all(amount(lot[k]) for k in ('latestPrice', 'marketValue', 'unrealizedPnL')))
+    for currency in outcome['currencies']:
+        shape(currency, 'currency missingPriceCount unattributedDisposalCount unrealizedPnL realizedPnL')
+        require(isinstance(currency['currency'], str) and bool(re.fullmatch('[A-Z0-9][A-Z0-9._-]{0,23}', currency['currency']))
+                and all(type(currency[k]) is int and currency[k] >= 0 for k in ('missingPriceCount', 'unattributedDisposalCount'))
+                and all(currency[k] is None or amount(currency[k]) for k in ('unrealizedPnL', 'realizedPnL'))
+                and (currency['missingPriceCount'] == 0 or currency['unrealizedPnL'] is None)
+                and (currency['unattributedDisposalCount'] == 0 or currency['realizedPnL'] is None))
+    canonical = {key: value for key, value in data.items() if key != 'revision'}
+    raw = json.dumps(canonical, sort_keys=True, ensure_ascii=False, separators=(',', ':'), allow_nan=False).encode()
+    require(len(raw) <= 64 * 1024 - 1024 and hashlib.sha256(raw).hexdigest() == data['revision'])
+    return data
+
+
 def _record(client: httpx.Client, workspace_id: str, record_id: str) -> dict:
     if record_id.startswith('finance-item:') and _valid_record_id(record_id):
         item_id = record_id[len('finance-item:'):]
-        payload = _get(client, f"/api/v3/workspaces/{quote(workspace_id, safe='')}/reader/items/{quote(item_id, safe='')}")
+        portfolio = item_id.startswith('portfolio-review:')
+        suffix = (f"portfolio-reviews/{item_id.split(':', 1)[1]}" if portfolio else f"items/{quote(item_id, safe='')}")
+        payload = _get(client, f"/api/v3/workspaces/{quote(workspace_id, safe='')}/reader/{suffix}")
         if payload.get('workspaceId') != workspace_id or payload.get('readOnly') is not True:
             raise FcUnavailable('Finance Core returned a mismatched Workspace response.')
+        if portfolio:
+            return _portfolio_review(payload.get('data'), workspace_id, item_id)
         return _financial_item(payload.get('data'), item_id)
     match = RECORD_ID.fullmatch(record_id)
     if match is None:
@@ -510,6 +608,10 @@ def _label(record_id: str, data: dict) -> str:
 
 
 def _evidence(record_id: str, data: dict) -> dict[str, str]:
+    if record_id.startswith('finance-item:portfolio-review:'):
+        return {'recordId': record_id, 'label': data['label'], 'revision': data['revision'],
+                'text': 'Portfolio review from an approved PL summary and selected FC accounts. External completeness is unknown.\n'
+                        + json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(',', ':'))}
     if record_id.startswith('finance-item:'):
         return {'recordId': record_id, 'label': data['label'], 'revision': data['revision'],
             'text': 'Selected FC financial facts. Account-only posting lines are not whole balanced entries; notes/source text are excluded. Not a complete financial foundation or action advice.\n'

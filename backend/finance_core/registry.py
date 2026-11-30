@@ -24,6 +24,8 @@ REGISTRY_SCHEMA_VERSION = 1
 OWNER_USER_ID = "local-owner"
 TOKEN_PREFIX = "fcv3_"
 READ_TOKEN_PREFIX = 'fcv3r_'
+REVIEW_TOKEN_PREFIX = 'fcv3p_'
+REVIEW_SCOPE = 'portfolio-review:deliver'
 
 
 def now() -> datetime:
@@ -558,14 +560,9 @@ class Registry:
             read_grant = ReaderGrant.model_validate(read_grant).model_dump(by_alias=True)
             if len(workspace_ids) != 1 or set(scopes) != {'ledger:read'}:
                 raise ValueError('Financial read grants require one Vault and read-only access.')
-        # Older FC versions reject the distinct prefix rather than ignoring a restriction.
-        secret = (READ_TOKEN_PREFIX if read_grant is not None else TOKEN_PREFIX) + secrets.token_urlsafe(32)
-        token_id = str(uuid4())
-        created = now_iso()
         with self.transaction():
-            self.connection.execute(
-                "INSERT INTO access_tokens(id,name,token_digest,workspace_ids_json,scopes_json,created_at,expires_at) VALUES(?,?,?,?,?,?,?)",
-                (token_id, name.strip(), digest(secret), json.dumps(sorted(set(workspace_ids))), json.dumps(sorted(set(scopes))), created, expires_at),
+            token_id, secret = self.insert_access_token(
+                name, workspace_ids, scopes, expires_at, READ_TOKEN_PREFIX if read_grant is not None else TOKEN_PREFIX,
             )
             if read_grant is not None:
                 # Compatible registry extension only during explicit owner token creation.
@@ -575,6 +572,24 @@ class Registry:
                 self.connection.execute('INSERT INTO access_token_read_grants VALUES(?,?)',
                     (token_id, json.dumps(read_grant, sort_keys=True, separators=(',', ':'))))
         return self.get_access_token(token_id), secret  # type: ignore[return-value]
+
+    def insert_access_token(self, name, workspace_ids, scopes, expires_at, prefix) -> tuple[str, str]:
+        """Insert within the caller's registry transaction."""
+        secret = prefix + secrets.token_urlsafe(32)
+        token_id = str(uuid4())
+        self.connection.execute(
+            "INSERT INTO access_tokens(id,name,token_digest,workspace_ids_json,scopes_json,created_at,expires_at) VALUES(?,?,?,?,?,?,?)",
+            (token_id, name.strip(), digest(secret), json.dumps(sorted(set(workspace_ids))),
+             json.dumps(sorted(set(scopes))), now_iso(), expires_at),
+        )
+        return token_id, secret
+
+    @synchronized
+    def token_is_active(self, token_id: str) -> bool:
+        row = self.connection.execute(
+            'SELECT expires_at FROM access_tokens WHERE id=? AND revoked_at IS NULL', (token_id,),
+        ).fetchone()
+        return row is not None and (not row['expires_at'] or datetime.fromisoformat(row['expires_at']) > now())
 
     @synchronized
     def get_access_token(self, token_id: str) -> dict[str, Any] | None:
@@ -607,7 +622,7 @@ class Registry:
 
     @synchronized
     def authenticate_token(self, secret: str | None) -> Actor | None:
-        if not secret or not secret.startswith((TOKEN_PREFIX, READ_TOKEN_PREFIX)):
+        if not secret or not secret.startswith((TOKEN_PREFIX, READ_TOKEN_PREFIX, REVIEW_TOKEN_PREFIX)):
             return None
         row = self.connection.execute(
             "SELECT * FROM access_tokens WHERE token_digest=? AND revoked_at IS NULL", (digest(secret),)
@@ -622,6 +637,10 @@ class Registry:
                 return None
             if grant is None or json.loads(row['scopes_json']) != ['ledger:read'] or len(json.loads(row['workspace_ids_json'])) != 1:
                 return None
+        if secret.startswith(REVIEW_TOKEN_PREFIX) and (
+            json.loads(row['scopes_json']) != [REVIEW_SCOPE] or len(json.loads(row['workspace_ids_json'])) != 1
+        ):
+            return None
         self.connection.execute("UPDATE access_tokens SET last_used_at=? WHERE id=?", (now_iso(), row["id"]))
         return Actor(
             "token", row["id"], OWNER_USER_ID,

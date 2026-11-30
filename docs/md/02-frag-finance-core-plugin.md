@@ -1,6 +1,6 @@
-# Optional Finance Core reader for FRAG-harness (v1.11.0)
+# Optional Finance Core reader for FRAG-harness (v1.12.0)
 
-Finance Core product 3.10.2 runs independently with API 3.11.0, ledger schema 3 and registry schema 1. Its optional protocol-2 reader exposes explicitly selected financial evidence; FC owns all calculations, authentication, storage and writes. FRAG owns authorization, bounded tool packs and reviewed Memory, not a finance runtime.
+Finance Core product 3.12.0 runs independently with API 3.12.0, ledger schema 3 and registry schema 1. FC owns financial calculations, authentication, storage and writes. The optional protocol-2 reader supplies selected evidence to FRAG's authorization and review workflow.
 
 ## Compatibility and artifact
 
@@ -8,22 +8,22 @@ Finance Core product 3.10.2 runs independently with API 3.11.0, ledger schema 3 
 | --- | --- |
 | FRAG plugin protocol | 2 |
 | FRAG host | 1.13.4 or later |
-| FC API | 3.11.0 |
-| Reader version | 1.11.0 |
+| FC API | 3.12.0 |
+| Reader version | 1.12.0 |
 | Capability | `evidence.read` |
-| Archive | `docs/release/finance-core-frag-plugin-v1.11.0.zip` |
+| Archive | `docs/release/finance-core-frag-plugin-v1.12.0.zip` |
 | Source | `plugins/finance-core/manifest.json`, `adapter.py`, `ui.js` |
-| Archive SHA-256 | `e467b556f163b84f2ea9c4a39eed99234c29817be9c4c4241f4f1a881bb3d57c` |
+| Archive SHA-256 | `44beb0b0de95cc5fad3d5598bde29c3434295c8b95912116ca1b8671712c3886` |
 
-The archive contains exactly those three root files. The manifest pins both code files; the host additionally pins exact package/archive bytes. `python tools/build_frag_plugin.py --check` verifies the current source and archive. Source files use LF so Git line-ending normalization cannot silently change the bytes. Earlier 1.0.0 through 1.10.0 archives remain unchanged historical artifacts. This is a local build handoff, not publication or production installation. The current BOTH task synchronizes the matching FRAG Host exact pin; no production installation is implied.
+The archive contains exactly those three root files. The manifest pins both code files and the host pins the archive bytes. `python tools/build_frag_plugin.py --check` verifies the current source and archive. Source files use LF to preserve those bytes. Archives through 1.11.0 remain available for their original API pins. The current FRAG Host requires an update to load the local 1.12.0 candidate.
 
 `ui.js` and the adapter's legacy GET dashboard routes remain archive compatibility content. Native FRAG does not mount a plugin UI, generic catalog or Dashboard. Journal changes open standalone FC and require FC authentication.
 
 ## One-flow connection
 
-In **FC Settings → Connect FRAG**, choose one Vault and a range: **All / Living / Investment / Specific accounts or data items**. Create and **Copy FRAG configuration**. API/UI addresses, read token and Workspace ID are assembled automatically; the initial record selection is empty. The secret is shown once in this owner UI and never stored in browser storage.
+In **FC Settings → Read-only connections**, choose a Vault and the **Selected items** range. Select the items required for the review. Create the connection, expand **FRAG configuration**, and select **Copy FRAG configuration**. FC assembles the local addresses, read token and Vault ID with an empty initial FRAG selection. The owner UI shows the secret once.
 
-In VS Code: `Ctrl+Shift+P` → `FRAG: Connect Finance Core`. The matching Host already includes the exact reader and opens its private `fc.env` in Notepad. Paste/save, then **Check connection**, select the smaller FRAG subset and explicitly **Save authorization**. No standalone reader installation or JSON editing. Keep credentials out of chat, Webviews, logs, screenshots and Git. [API/grant contract and rollback](12-financial-reader-access.md).
+With a matching Host, run `FRAG: Connect Finance Core` from the VS Code Command Palette. Save the configuration in the private `fc.env` file opened by the Host. In FRAG Settings, use **Check connection**, choose the review subset, and select **Save authorization**. Keep credentials in the private local configuration. [API/grant contract and rollback](12-financial-reader-access.md).
 
 Connection checking fetches metadata only: health, token-self claims, active Workspace and authorized item names. The new backend-only `configure_connection(values)` configures an isolated reader instance without mutating process environment; invalid configuration leaves its previous settings intact. `connection_catalog()` is a management hook, not another model tool. Existing environment-based legacy integration retains its prior read boundary.
 
@@ -32,7 +32,7 @@ Connection checking fetches metadata only: health, token-self claims, active Wor
 - `list_scopes(scope_id=None)` returns configured IDs in active, token-accessible Workspaces. Monthly, month-to-date and economic labels are synthesized from exact IDs; discovery never fetches every configured report.
 - `read_evidence_request(request)` accepts exactly `protocolVersion`, `pluginId`, `scopeId`, `recordIds`; protocol is integer 2. It returns the same protocol/plugin/scope and records in request order.
 - One request names one Workspace and one to ten distinct configured IDs; the total configured record whitelist is also capped at ten. Arbitrary routes, wildcard dates/months, duplicate IDs, unlisted records and cross-Workspace expansion are rejected.
-- Each record has exactly `recordId`, `label`, `text`, `revision`. HTTP calls are GET only. FC health must identify `finance-core`, `ok` and API `3.11.0`; Workspace and record identity are validated.
+- Each record has exactly `recordId`, `label`, `text`, `revision`. The adapter verifies Workspace and record identity and uses GET only. Health must identify `finance-core`, `ok` and API `3.12.0`.
 - `source_revision()` binds supplier URL and whitelist without HTTP or credentials. The host checks package/configuration revisions before and after reads and rechecks record revisions at completion.
 
 ### Monthly report
@@ -82,6 +82,6 @@ Dedicated financial-read grants are enforced server-side before ledger access an
 
 All other owner-session routes remain owner-only, including full personal balance-sheet, reconciliation and management paths. The official reader is GET-only; debt recording and all financial mutations stay in FC. This local artifact is not publication or production installation. Real financial Run and human acceptance remain separate authorized steps.
 
-The owner-only Overview endpoint is not exposed by this reader. The reader's
-1.11.0 update changes its exact FC API compatibility pin; it does not add a new
-evidence type or expand any existing grant.
+### Selected portfolio reviews
+
+`finance-item:portfolio-review:<receipt-id>` maps to `GET /api/v3/workspaces/{workspaceId}/reader/portfolio-reviews/{receiptId}`. FC requires explicit selection of that review. The adapter checks the receipt, summary digest, Vault, selected accounts, financial field shapes and evidence revision. It passes the whole evidence to the caller. Local protocol-2 tests exercised the reader with an isolated synthetic Vault. Native FRAG review still requires a matching Host and an authorized run. [Portfolio review exchange](13-portfolio-review-exchange.md).
