@@ -237,14 +237,14 @@ Ignored `.local-data/`, `.local-acceptance/`, `test/`, `private/` and `.tmp/` ar
 
 ### API permissions and cleanup
 
-- **Settings → API access** creates general local-client tokens: **Read** grants only `ledger:read`, **Write** only `ledger:write`, and **Both** grants both. These are not FRAG connection configurations; **Connect FRAG** remains read-only.
+- **Settings → API access** creates general local-client tokens: **Read** grants only `ledger:read`, **Write** only `ledger:write`, and **Both** grants both. For specific financial items or reports, use **Read-only connections**.
 - **Settings → Issued access:** revoke an active token first. Revoked or expired tokens offer **Delete permanently**, requiring the exact token name. This removes its token record/read grant, not audit history.
 - **Settings → Workspaces:** quarantine a Vault first, then choose **Delete permanently** and type its exact name. This owner-only action has **no undo**: it removes one quarantined database and its Vault record, invalidates its workspace undo records, and revokes tokens containing that Vault. Extra files or changed/linked paths block deletion for manual review. Directories, backups, exports and audit history are retained; this is not secure erasure.
 - If deletion fails or times out, refresh and review before an explicit retry: irreversible deletion may already have started. FC never automatically retries it.
 
 ## Optional FRAG connection
 
-In **Settings → Connect FRAG**, choose one Vault and a read-only range, then copy its private connection configuration. In VS Code, use **FRAG: Connect Finance Core**, check the connection and explicitly authorize the smaller evidence selection. Never give FRAG the owner token or direct SQLite access.
+In **Settings → Read-only connections**, choose one Vault and the items you want to share. Copy the access token for a local app such as Portfolio-Lab, or expand **FRAG configuration** to copy the matching VS Code configuration. In VS Code, use **FRAG: Connect Finance Core**, check the connection and explicitly authorize the smaller evidence selection. Keep owner credentials in Finance Core.
 
 Compatible versions: **FC product 3.10.2 · API 3.11.0 · reader 1.11.0 · protocol 2 · FRAG 1.14.2**. Earlier byte-pinned reader archives are unchanged. The Overview remains owner-only and is not exposed to FRAG.
 

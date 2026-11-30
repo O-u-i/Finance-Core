@@ -47,14 +47,15 @@ test('permanent deletion requires a typed name and visibly explains irreversible
   }
 });
 
-test('FRAG connection is one read-only Vault form, not manual Workspace ID or JSON entry', async () => {
+test('local reader defaults to selected items and keeps the optional FRAG export', async () => {
   const {pageSections} = await server.ssrLoadModule('/demo/src/navigation.js');
-  assert.ok(pageSections('settings').some(item=>item.key==='reader-access' && item.label==='Connect FRAG'));
+  assert.ok(pageSections('settings').some(item=>item.key==='reader-access' && item.label==='Read-only connections'));
   const {default:Access,connectionConfiguration} = await server.ssrLoadModule('/demo/src/ReaderAccess.jsx');
   const fc={workspace:{id:'test-vault'},workspaces:[{id:'test-vault',displayName:'Synthetic sandbox',kind:'sandbox',status:'active'}],client:{},busy:false,oneTimeToken:''};
   const html=render(Access,{fc});
-  assert.match(html,/Create FRAG connection/); assert.match(html,/Specific accounts or data items/);
-  assert.match(html,/Living/); assert.match(html,/Investment/); assert.match(html,/including future items/);
+  assert.match(html,/Create read-only connection/); assert.match(html,/Only items you select below/);
+  assert.match(html,/Choose readable items/); assert.match(html,/type="submit" disabled=""/);
+  assert.match(html,/Living/); assert.match(html,/Investment/); assert.match(html,/All financial data/);
   assert.doesNotMatch(html,/workspaceId|RECORDS_JSON|READ_TOKEN|fcv3r_/);
   const created={data:{workspaceIds:['test-vault'],scopes:['ledger:read'],readGrant:{mode:'living',itemIds:[]}},token:'synthetic-one-time-reader-token'};
   const text=connectionConfiguration(created,'http://127.0.0.1:8788','http://localhost:5174');

@@ -2,9 +2,9 @@
 
 ## User flow
 
-1. Open FC **Settings → Connect FRAG** in an owner session.
-2. Choose one active Vault and **All / Living / Investment / Specific accounts or data items**.
-3. Create the read-only connection, then **Copy FRAG configuration**. The four lines already contain the loopback API/UI addresses, token and Workspace ID. Initial FRAG record selection is empty.
+1. Open FC **Settings → Read-only connections** in an owner session.
+2. Choose one active Vault. **Selected items** opens a searchable list grouped by Reports, Investment, and Living. The other ranges include **Investment**, **Living**, and **All financial data**.
+3. Select **Create read-only connection**. For a local client, use the API address, Vault ID, and one-time token. For FRAG, expand **FRAG configuration**, then select **Copy FRAG configuration**. Initial FRAG record selection is empty.
 4. In VS Code: `Ctrl+Shift+P` → `FRAG: Connect Finance Core`. Paste/save in the prepared private `fc.env` opened in Notepad. FRAG's matching Host prepares the official reader automatically.
 5. In FRAG Settings, **Check connection**, select a smaller subset, approve and **Save authorization**. Checking reads identity, permission and item names only, not financial reports.
 
@@ -38,11 +38,11 @@ Dedicated grants permit GET only, through the catalog/item routes or an authoriz
 
 ## General API access and irreversible cleanup
 
-**Settings → API access** is a separate, visible form for non-FRAG local clients.
+**Settings → API access** issues general ledger tokens for local clients.
 Its **Read / Write / Both** selector maps exactly to `ledger:read`,
 `ledger:write`, or both scopes. Write alone does not grant read access. These
 tokens do not receive `readGrant`, owner privileges or a FRAG configuration.
-The **Connect FRAG** form remains dedicated to read-only grants.
+Use **Read-only connections** for granular read grants.
 
 An owner session may explicitly remove inactive control-plane records:
 

@@ -49,7 +49,7 @@ export default function Settings({ fc }) {
   return <>
     <Setup fc={fc} compact/>
     <ReaderAccess fc={fc}/>
-    <Panel title="API access" description="Issue a token for a local backend client. Access tokens stay out of browser storage and source code." notice="For non-FRAG clients and sandbox HTTP tests. FRAG connections use the separate read-only form above; Write and Both tokens are not FRAG configurations.">
+    <Panel title="API access" description="Issue a token for a local backend client. Access tokens stay out of browser storage and source code." notice="For selected reports and financial records, use Read-only connections above.">
       <ResourceForm fc={{ ...fc, readonly: false }} fields={[
         ['name', 'Token name'], ['workspaceId', 'Workspace', 'text', active], ['scope', 'Access mode', 'text', [{ value: 'read', label: 'Read · read only' }, { value: 'write', label: 'Write · write only' }, { value: 'both', label: 'Both · read and write' }]],
       ]} submitLabel="Create token" onSave={(values) => fc.run(async (api) => {
