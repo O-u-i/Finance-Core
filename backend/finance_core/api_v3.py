@@ -25,6 +25,7 @@ from finance_core.contracts_v3 import (
     WorkspaceMutationResponse,
 )
 from finance_core.registry import Actor, OWNER_USER_ID, REGISTRY_SCHEMA_VERSION, Registry
+from finance_core.schema_migration import CURRENT_SCHEMA
 
 
 SESSION_COOKIE = "fc_session"
@@ -168,7 +169,7 @@ def create_v3_routers(admin_token: str) -> tuple[APIRouter, APIRouter]:
             "service": "finance-core",
             "serviceVersion": __version__,
             "apiVersion": API_VERSION,
-            "ledgerSchemaVersion": 3,
+            "ledgerSchemaVersion": CURRENT_SCHEMA,
             "registrySchemaVersion": REGISTRY_SCHEMA_VERSION,
             "supportedApiVersions": ["3.0.0", "3.1.0", "3.1.1", "3.2.0", "3.3.0", "3.4.0", "3.5.0", "3.6.0", "3.7.0", "3.8.0", "3.9.0", "3.10.0", "3.11.0", API_VERSION],
             "buildCommit": request.app.state.build_commit,

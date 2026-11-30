@@ -4,7 +4,7 @@ import json
 
 from finance_core.contracts_v3 import ReaderGrant
 from finance_core.personal_finance_snapshot import PersonalFinanceSnapshot, dump
-from finance_core.schema_migration import schema_version
+from finance_core.schema_migration import CURRENT_SCHEMA, schema_version
 from finance_core.debt_repayments import records as debt_records
 
 
@@ -28,8 +28,8 @@ def item_key(kind, identity):
 
 
 def catalog(connection, grant, *, reviews=()):
-    if schema_version(connection) != 3:
-        raise ValueError('Financial read setup requires ledger schema 3; no automatic migration is performed.')
+    if not 3 <= schema_version(connection) <= CURRENT_SCHEMA:
+        raise ValueError('Financial read setup requires a supported ledger schema (3 or newer).')
     snapshot = PersonalFinanceSnapshot(connection)
     items = [{'id': item_key('account', account['id']), 'label': account['name'],
               'kind': 'account', 'segment': account['segment']} for account in snapshot.accounts()]
