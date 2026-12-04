@@ -9,7 +9,7 @@ from typing import Any
 from uuid import uuid4
 
 from finance_core.database import transaction
-from finance_core import ledger_backup, ledger_reports
+from finance_core import ledger_backup, ledger_reports, plan_history
 from finance_core.personal_finance_snapshot import PersonalFinanceSnapshot
 from finance_core.monthly_review import monthly_review, month_window, month_to_date_review, month_to_date_window
 from finance_core.ledger import (
@@ -274,55 +274,52 @@ class LedgerRepository:
         return account, snapshot_count, undo
 
     def list_monthly_plans(self) -> list[MonthlyPlanV2]:
-        rows = self.connection.execute("SELECT * FROM monthly_plans_v2 ORDER BY kind,start_date,id").fetchall()
-        # Schedule metadata uses the existing key/value store; notes and schema stay unchanged.
-        intervals = {row['key'].removeprefix('plan-repeat-months:'): json.loads(row['value']) for row in
-                     self.connection.execute("SELECT key,value FROM app_metadata WHERE key LIKE 'plan-repeat-months:%'")}
-        return [MonthlyPlanV2.model_validate({
-            "id": row["id"], "kind": row["kind"], "name": row["name"], "amount": row["amount"],
-            "commodityCode": row["commodity_code"], "category": row["category"],
-            "recurringMonthly": bool(row["recurring_monthly"]), "dayOfMonth": row["day_of_month"],
-            "startDate": row["start_date"], "note": row["note"],
-            "repeatEveryMonths": intervals.get(row['id'], 1),
-        }) for row in rows]
+        return plan_history.stored_plans(self.connection)
 
-    def save_monthly_plan(self, item: MonthlyPlanV2, *, create: bool) -> MonthlyPlanV2:
-        self._require_scale(item.amount, item.commodity_code, "amount")
-        values = (
-            item.kind, item.name, item.amount, item.commodity_code, item.category,
-            int(item.recurring_monthly), item.day_of_month, item.start_date, item.note,
-        )
+    def save_monthly_plan(self, item: MonthlyPlanV2, *, create: bool, expected_version: int | None = None) -> MonthlyPlanV2:
         with transaction(self.connection):
+            self._require_scale(item.amount, item.commodity_code, "amount")
+            current = plan_history.prepare(self.connection, expected_version)
             before = self._mutable_snapshot()
-            if create:
-                self.connection.execute(
-                    "INSERT INTO monthly_plans_v2(id,kind,name,amount,commodity_code,category,recurring_monthly,day_of_month,start_date,note) VALUES (?,?,?,?,?,?,?,?,?,?)",
-                    (item.id, *values),
-                )
-            else:
-                result = self.connection.execute(
-                    "UPDATE monthly_plans_v2 SET kind=?,name=?,amount=?,commodity_code=?,category=?,recurring_monthly=?,day_of_month=?,start_date=?,note=? WHERE id=?",
-                    (*values, item.id),
-                )
-                if result.rowcount == 0:
-                    raise LookupError("Monthly plan was not found.")
-            key = 'plan-repeat-months:' + item.id
-            if item.repeat_every_months == 1:
-                self.connection.execute('DELETE FROM app_metadata WHERE key=?', (key,))
-            else:
-                self.connection.execute('INSERT INTO app_metadata(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
-                                        (key, json.dumps(item.repeat_every_months)))
+            plan_history.write_plan(self.connection, item, create=create)
+            plan_history.append(self.connection, current, 'create' if create else 'edit')
             self._save_undo(before)
         return item
 
-    def delete_monthly_plan(self, plan_id: str) -> bool:
+    def delete_monthly_plan(self, plan_id: str, *, expected_version: int | None = None) -> bool:
         with transaction(self.connection):
+            current = plan_history.prepare(self.connection, expected_version) if expected_version is not None else None
+            if not self.connection.execute("SELECT 1 FROM monthly_plans_v2 WHERE id=?", (plan_id,)).fetchone():
+                if expected_version is not None:
+                    raise LookupError("Monthly plan was not found.")
+                return False
+            if expected_version is None:
+                current = plan_history.prepare(self.connection, None)
             before = self._mutable_snapshot()
-            deleted = self.connection.execute("DELETE FROM monthly_plans_v2 WHERE id=?", (plan_id,)).rowcount > 0
-            if deleted:
-                self.connection.execute('DELETE FROM app_metadata WHERE key=?', ('plan-repeat-months:' + plan_id,))
-                self._save_undo(before)
-            return deleted
+            self.connection.execute("DELETE FROM monthly_plans_v2 WHERE id=?", (plan_id,))
+            self.connection.execute('DELETE FROM app_metadata WHERE key=?', (plan_history.REPEAT_PREFIX + plan_id,))
+            plan_history.append(self.connection, current, 'delete')
+            self._save_undo(before)
+            return True
+
+    def restore_plan_version(self, version: int, expected_version: int) -> None:
+        with transaction(self.connection):
+            current = plan_history.prepare(self.connection, expected_version)
+            if current is None:
+                raise ValueError('Plan history requires ledger schema 4.')
+            source = self.connection.execute(f'SELECT plans_json FROM {plan_history.TABLE} WHERE version=?', (version,)).fetchone()
+            if not source or version >= current['version']:
+                raise ValueError('Select a previous version of this Vault’s cash-flow plan.')
+            plans = [MonthlyPlanV2.model_validate(item) for item in json.loads(source['plans_json'])]
+            for item in plans:
+                self._require_scale(item.amount, item.commodity_code, 'amount')
+            before = self._mutable_snapshot()
+            self.connection.execute('DELETE FROM monthly_plans_v2')
+            self.connection.execute("DELETE FROM app_metadata WHERE key LIKE 'plan-repeat-months:%'")
+            for item in plans:
+                plan_history.write_plan(self.connection, item, create=True)
+            plan_history.append(self.connection, current, 'restore', version)
+            self._save_undo(before)
 
     # Drafts and posting --------------------------------------------------
     def list_drafts(self, *, include_posted: bool = False) -> list[dict[str, Any]]:
@@ -768,12 +765,12 @@ class LedgerRepository:
         return {"undoToken": row["token"], "expiresAt": row["expires_at"]} if row else None
 
     def undo(self, token: str) -> dict[str, Any] | None:
-        row = self.connection.execute("SELECT * FROM undo_operations_v2 WHERE token=?", (token,)).fetchone()
-        now = datetime.now(timezone.utc)
-        if row is None or row["consumed_at"] is not None or datetime.fromisoformat(row["expires_at"]) <= now:
-            return None
-        snapshot = json.loads(row["snapshot_json"])
         with transaction(self.connection):
+            row = self.connection.execute("SELECT * FROM undo_operations_v2 WHERE token=?", (token,)).fetchone()
+            now = datetime.now(timezone.utc)
+            if row is None or row["consumed_at"] is not None or datetime.fromisoformat(row["expires_at"]) <= now:
+                return None
+            snapshot = json.loads(row["snapshot_json"])
             self.connection.execute("PRAGMA defer_foreign_keys=ON")
             tables = self._mutable_tables()
             if set(snapshot) == set(tables) - {'app_metadata'}:
@@ -781,6 +778,7 @@ class LedgerRepository:
                 snapshot['app_metadata'] = [dict(row) for row in self.connection.execute('SELECT * FROM app_metadata ORDER BY rowid')]
             if set(snapshot) != set(tables):
                 raise ValueError("Undo belongs to a different schema and cannot be applied.")
+            current_plans = self.list_monthly_plans()
             for table in (['financial_accounts_v3'] if 'financial_accounts_v3' in tables else []) + self.MUTABLE_DELETE_ORDER:
                 self.connection.execute(f"DELETE FROM {table}")
             for table in tables:
@@ -793,6 +791,8 @@ class LedgerRepository:
                     )
             if self.connection.execute("PRAGMA foreign_key_check").fetchall():
                 raise ValueError("Undo snapshot failed foreign-key validation.")
+            if current_plans != self.list_monthly_plans():
+                plan_history.append(self.connection, plan_history.prepare(self.connection, None), 'undo')
             self.connection.execute(
                 "UPDATE undo_operations_v2 SET consumed_at=? WHERE token=?", (now.isoformat(), token)
             )

@@ -31,7 +31,7 @@ test('Settings sidebar sections follow the same order as the page content', asyn
   const workspace = {id:'synthetic',displayName:'Synthetic',kind:'sandbox',status:'active'};
   const html = render(Settings, {fc:{workspace,workspaces:[workspace],client:{},data:{tokens:[]},
     setup:{ready:true,sessionReady:true,workspaceReady:true,masterReady:true,loaded:true,currencyCount:1,accountCount:2},
-    busy:false,readonly:false,oneTimeToken:'',health:{},controlUndo:null}});
+    busy:false,readonly:false,health:{},controlUndo:null}});
   const sections = [...html.matchAll(/data-section-title="([^"]+)"/g)].map(match => match[1].replaceAll('&amp;', '&'));
   assert.deepEqual(sections, pageSections('settings').map(section => section.label));
 });
@@ -43,17 +43,49 @@ test('permanent deletion requires a typed name and visibly explains irreversible
     assert.match(html,/No undo/); assert.match(html,/Type the exact name to confirm/);
     assert.match(html,/role="alert"/); assert.match(html,/Record ID: synthetic-id/);
     assert.match(html,/type="submit" disabled=""/);
-    if(kind==='Vault') { assert.match(html,/revokes tokens/); assert.match(html,/directories are never recursively deleted/); }
+    if(kind==='Vault') { assert.match(html,/revokes its tokens/); assert.match(html,/Backups and exports are kept/); }
   }
+});
+
+test('workspaces keep retired rows in a closed disclosure and distinguish duplicates', async () => {
+  const {WorkspaceSettings} = await server.ssrLoadModule('/demo/src/pages/Settings.jsx');
+  const active = {id:'retained',displayName:'Synthetic',kind:'personal',status:'active',slug:'synthetic'};
+  const retired = {...active,id:'retired',slug:'synthetic-2',status:'archived'};
+  const quarantine = {...active,id:'quarantine',status:'quarantined',slug:'synthetic-3'};
+  const html = render(WorkspaceSettings, {fc:{workspace:active,workspaces:[active,retired,quarantine]}});
+  assert.match(html, /Active workspaces/);
+  assert.match(html, /<details class="settings-fold"><summary>Archived &amp; quarantined <span>2/);
+  assert.match(html, /synthetic-2/);
+  assert.match(html, /synthetic-3/);
+  assert.match(html, /Open read-only/);
+  assert.match(html, /Delete permanently/);
+  const empty = render(WorkspaceSettings, {fc:{workspaces:[quarantine]}});
+  assert.match(empty, /No active workspaces/);
+  assert.match(empty, /<details class="settings-fold" open=""><summary>Archived/);
+});
+
+test('issued access displays view actions only for recoverable active credentials', async () => {
+  const {default: Settings} = await server.ssrLoadModule('/demo/src/pages/Settings.jsx');
+  const workspace = {id:'synthetic',displayName:'Synthetic',kind:'sandbox',status:'active'};
+  const token = {name:'Remembered', id:'remembered', scopes:['ledger:read'], canReveal:true};
+  const tokens = [token, {...token,name:'Connection', id:'reader',readGrant:{mode:'living'}},
+    {...token,name:'Earlier',id:'earlier',canReveal:false}, {...token,name:'Revoked',id:'revoked',revokedAt:'2026-01-01'}];
+  const html = render(Settings, {fc:{workspace,workspaces:[workspace],client:{},data:{tokens},
+    setup:{ready:true,loaded:true,currencyCount:1,accountCount:2},health:{}}});
+  for (const label of ['Show token', 'Show connection', 'Token not viewable', 'Copy access token']) {
+    assert.equal((html.match(new RegExp(label, 'g')) || []).length, label === 'Copy access token' ? 0 : 1);
+  }
+  assert.doesNotMatch(html, /Shown once|supports the same active currency/);
 });
 
 test('local reader defaults to selected items and keeps the optional FRAG export', async () => {
   const {pageSections} = await server.ssrLoadModule('/demo/src/navigation.js');
   assert.ok(pageSections('settings').some(item=>item.key==='reader-access' && item.label==='Read-only connections'));
   const {default:Access,connectionConfiguration} = await server.ssrLoadModule('/demo/src/ReaderAccess.jsx');
-  const fc={workspace:{id:'test-vault'},workspaces:[{id:'test-vault',displayName:'Synthetic sandbox',kind:'sandbox',status:'active'}],client:{},busy:false,oneTimeToken:''};
+  const fc={workspace:{id:'test-vault'},workspaces:[{id:'test-vault',displayName:'Synthetic sandbox',kind:'sandbox',status:'active'}],client:{},busy:false};
   const html=render(Access,{fc});
-  assert.match(html,/Create read-only connection/); assert.match(html,/Only items you select below/);
+  assert.match(html,/<details class="settings-fold"><summary>New connection/);
+  assert.match(html,/Create read-only connection/); assert.match(html,/Selected items/);
   assert.match(html,/Choose readable items/); assert.match(html,/type="submit" disabled=""/);
   assert.match(html,/Living/); assert.match(html,/Investment/); assert.match(html,/All financial data/);
   assert.doesNotMatch(html,/workspaceId|RECORDS_JSON|READ_TOKEN|fcv3r_/);
@@ -234,7 +266,9 @@ test('Overview shows separate currencies, backend statistics and only the larges
   const html = render(OverviewResults, {report});
   assert.match(html,/Synthetic Investment maximum/); assert.match(html,/Synthetic Living maximum/);
   assert.match(html,/9,007,199,254,740,993.12/); assert.match(html,/Sample variance/);
-  for (const title of ['Account history','Account shares','Cash-flow plan','Recorded amounts']) assert.match(html,new RegExp(`<h2>${title}</h2>`));
+  for (const title of ['Account history','Account shares','Cash-flow plan','Recorded amounts (legacy)']) assert.ok(html.includes(`<h2>${title}</h2>`));
+  assert.match(html, /class="galaxy-canvas" aria-hidden="true"/);
+  assert.doesNotMatch(html, /vs prior records|last cash entry/);
   assert.equal((html.match(/<figure class="overview-chart/g) || []).length, 4);
   assert.equal((html.match(/class="overview-metric"/g) || []).length, 5);
   assert.equal((html.match(/class="overview-chart-row"/g) || []).length, 7);
@@ -264,6 +298,21 @@ test('Overview shows separate currencies, backend statistics and only the larges
   assert.doesNotMatch(usd,/9007199254740993|9,007,199,254,740,993|CNY|MYR/);
   assert.deepEqual(monthRange('2024-02'),{from:'2024-02-01',to:'2024-02-29'});
   assert.deepEqual(monthRange('1900-02'),{from:'1900-02-01',to:'1900-02-28'});
+});
+
+test('schema 3 exposes Record and Period and offers an upgrade instead of single-account entry', async () => {
+  const { default: Overview } = await server.ssrLoadModule('/demo/src/pages/Overview.jsx');
+  const { RecordedBalances } = await server.ssrLoadModule('/demo/src/pages/RecordedBalances.jsx');
+  const fc = { route: { view: 'overview' }, workspace: { id: 'fixture', displayName: 'Fixture Vault', kind: 'sandbox' }, health: { ledgerSchemaVersion: 4 },
+    data: { ledgerHealth: { ledgerSchemaVersion: 3 } } };
+  const overview = render(Overview, { fc });
+  assert.match(overview, /aria-pressed="true">Period<\/button>/);
+  assert.match(overview, /aria-pressed="false">Record<\/button>/);
+  assert.match(overview, /Create schema 4 copy/);
+  const balances = render(RecordedBalances, { fc });
+  assert.match(balances, /disabled="">Record a balance<\/button>/);
+  assert.match(balances, /Create schema 4 copy/);
+  assert.doesNotMatch(balances, /Record an individual observation/);
 });
 
 test('Overview account lines keep null gaps, exact labels and finite geometry on every sign case', async () => {

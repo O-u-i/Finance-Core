@@ -7,7 +7,9 @@ using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Web.Script.Serialization;
 
@@ -28,6 +30,19 @@ namespace FinanceCoreLauncher
 
     public static class Configuration
     {
+        public const string LauncherKey = "FINANCE_CORE_LAUNCHER_KEY";
+        public const string LauncherOrigin = "FINANCE_CORE_LAUNCHER_ORIGIN";
+        public const string LauncherManaged = "FINANCE_CORE_LAUNCHER_MANAGED";
+
+        public static void RemovePrivateSettings(IDictionary<string, string> environment)
+        {
+            environment.Remove("FINANCE_CORE_ADMIN_TOKEN");
+            environment.Remove("FINANCE_CORE_DATA_ROOT");
+            environment.Remove(LauncherKey);
+            environment.Remove(LauncherOrigin);
+            environment.Remove(LauncherManaged);
+        }
+
         public static CredentialResult CheckCredentials(string processValue, string userValue)
         {
             bool hasProcess = !String.IsNullOrEmpty(processValue);
@@ -46,8 +61,7 @@ namespace FinanceCoreLauncher
         {
             var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (var item in parent) result[item.Key] = item.Value;
-            result.Remove("FINANCE_CORE_ADMIN_TOKEN");
-            result.Remove("FINANCE_CORE_DATA_ROOT");
+            RemovePrivateSettings(result);
             if (backend)
             {
                 if (String.IsNullOrEmpty(credential) || String.IsNullOrEmpty(dataRoot))
@@ -100,7 +114,8 @@ namespace FinanceCoreLauncher
 
                 result.Root = root;
                 result.Source = hasProcess ? "Environment" : "Default";
-                result.Code = File.Exists(Path.Combine(root, "registry.sqlite3")) ? "READY" : "REGISTRY_MISSING";
+                result.Code = File.Exists(Path.Combine(root, "registry.sqlite3")) ? "READY" :
+                    !hasProcess && CanCreateDefaultRegistry(root) ? "FIRST_RUN" : "REGISTRY_MISSING";
             }
             catch (Exception error)
             {
@@ -110,6 +125,24 @@ namespace FinanceCoreLauncher
                 result.Code = "DATA_ROOT_INVALID";
             }
             return result;
+        }
+
+        internal static bool CanCreateDefaultRegistry(string root)
+        {
+            // A missing Registry in a directory containing data needs human review.
+            foreach (string path in new[] { root, Path.GetDirectoryName(root) })
+            {
+                try
+                {
+                    var flags = File.GetAttributes(path);
+                    if ((flags & FileAttributes.ReparsePoint) != 0 || (flags & FileAttributes.Directory) == 0) return false;
+                }
+                catch (FileNotFoundException) { }
+                catch (DirectoryNotFoundException) { }
+            }
+            if (!Directory.Exists(root)) return true;
+            using (var entries = Directory.EnumerateFileSystemEntries(root).GetEnumerator())
+                return !entries.MoveNext();
         }
 
         private static string ResolveRoot(string value, string projectRoot)
@@ -128,6 +161,7 @@ namespace FinanceCoreLauncher
         private const uint KillOnJobClose = 0x00002000;
         private const uint StillActive = 259;
         private static readonly object ConsoleLock = new object();
+        private static readonly ConsoleControlHandler IgnoreManagedBreak = signal => signal == 1;
         private IntPtr job;
         private IntPtr process;
 
@@ -249,6 +283,9 @@ namespace FinanceCoreLauncher
                 if (!AttachConsole(unchecked((uint)Id))) throw new Win32Exception(Marshal.GetLastWin32Error());
                 try
                 {
+                    // Protect the launcher while it is attached to the child's console.
+                    if (!SetConsoleCtrlHandler(IgnoreManagedBreak, true))
+                        throw new Win32Exception(Marshal.GetLastWin32Error());
                     if (!GenerateConsoleCtrlEvent(1, unchecked((uint)Id)))
                         throw new Win32Exception(Marshal.GetLastWin32Error());
                 }
@@ -414,6 +451,9 @@ namespace FinanceCoreLauncher
         private static extern bool FreeConsole();
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool AttachConsole(uint processId);
+        private delegate bool ConsoleControlHandler(uint signal);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool SetConsoleCtrlHandler(ConsoleControlHandler handler, bool add);
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool GenerateConsoleCtrlEvent(uint controlEvent, uint processGroupId);
         [DllImport("iphlpapi.dll", SetLastError = true)]
@@ -429,6 +469,7 @@ namespace FinanceCoreLauncher
     {
         public string ProjectRoot { get; set; }
         public string DataRoot { get; set; }
+        public bool InitializeRegistry { get; set; }
         public string BackendExecutable { get; set; }
         public string[] BackendArguments { get; set; }
         public IDictionary<string, string> BackendEnvironment { get; set; }
@@ -455,6 +496,7 @@ namespace FinanceCoreLauncher
         private ManagedProcess backend, frontend;
         private int backendPort = 8788, frontendPort = 5174;
         private string errorCode = "";
+        private string launcherKey;
 
         public LauncherController() { }
 
@@ -478,22 +520,34 @@ namespace FinanceCoreLauncher
                 backendPort = specification.BackendPort;
                 frontendPort = specification.FrontendPort;
                 if (String.IsNullOrEmpty(specification.DataRoot) ||
-                    !File.Exists(Path.Combine(specification.DataRoot, "registry.sqlite3")))
+                    (specification.InitializeRegistry
+                        ? !String.Equals(specification.DataRoot, Path.GetFullPath(Path.Combine(specification.ProjectRoot, ".local-data", "v3")),
+                                StringComparison.OrdinalIgnoreCase) || !Configuration.CanCreateDefaultRegistry(specification.DataRoot)
+                        : !File.Exists(Path.Combine(specification.DataRoot, "registry.sqlite3"))))
                     return errorCode = "REGISTRY_MISSING";
                 if (PortInUse(backendPort) || PortInUse(frontendPort)) return errorCode = "PORT_IN_USE";
 
                 string failure = "BACKEND_START_FAILED";
                 try
                 {
+                    var key = new byte[32];
+                    using (var random = RandomNumberGenerator.Create()) random.GetBytes(key);
+                    launcherKey = BitConverter.ToString(key).Replace("-", "").ToLowerInvariant();
+                    var environment = new Dictionary<string, string>(specification.BackendEnvironment, StringComparer.OrdinalIgnoreCase);
+                    environment[Configuration.LauncherKey] = launcherKey;
+                    environment[Configuration.LauncherOrigin] = "http://127.0.0.1:" + frontendPort;
                     backend = ManagedProcess.Start(specification.BackendExecutable, specification.BackendArguments,
-                        specification.ProjectRoot, specification.BackendEnvironment);
+                        specification.ProjectRoot, environment);
                     if (!WaitForReady(backend, backendPort, true, timeoutMilliseconds))
                         failure = "BACKEND_NOT_READY";
                     else
                     {
                         failure = "FRONTEND_START_FAILED";
+                        var frontendEnvironment = new Dictionary<string, string>(specification.FrontendEnvironment, StringComparer.OrdinalIgnoreCase);
+                        Configuration.RemovePrivateSettings(frontendEnvironment);
+                        frontendEnvironment[Configuration.LauncherManaged] = "1";
                         frontend = ManagedProcess.Start(specification.FrontendExecutable, specification.FrontendArguments,
-                            specification.ProjectRoot, specification.FrontendEnvironment);
+                            specification.ProjectRoot, frontendEnvironment);
                         if (WaitForReady(frontend, frontendPort, false, timeoutMilliseconds) &&
                             IsReady(backend, backendPort, true))
                         {
@@ -509,6 +563,32 @@ namespace FinanceCoreLauncher
                 }
                 string stopped = StopInternal(10000, false);
                 return errorCode = stopped == "STOPPED" ? failure : failure + "_CLEANUP_INCOMPLETE";
+            }
+        }
+
+        public string BrowserUrl()
+        {
+            lock (gate)
+            {
+                if (!Status().CanOpen) return null;
+                string url = "http://127.0.0.1:" + frontendPort + "/";
+                if (backend == null && frontend == null) return url;
+
+                var request = CreateLocalRequest(backendPort, "/api/v3/_launcher/ticket", 3000);
+                request.Method = "POST";
+                request.ContentLength = 0;
+                request.Headers[HttpRequestHeader.Authorization] = "Bearer " + launcherKey;
+                using (var response = (HttpWebResponse)request.GetResponse())
+                using (var reader = new StreamReader(response.GetResponseStream(), Encoding.ASCII))
+                {
+                    var buffer = new char[65];
+                    int length = reader.ReadBlock(buffer, 0, buffer.Length);
+                    string ticket = new string(buffer, 0, length);
+                    if (response.StatusCode != HttpStatusCode.OK || !Regex.IsMatch(ticket, @"\A[0-9a-f]{64}\z"))
+                        throw new InvalidOperationException("The launcher sign-in ticket was invalid.");
+                    if (!backend.OwnsPort(backendPort) || !frontend.OwnsPort(frontendPort)) return null;
+                    return url + "#launch=" + ticket;
+                }
             }
         }
 
@@ -562,7 +642,7 @@ namespace FinanceCoreLauncher
                     ErrorCode = errorCode,
                     CanStart = !hasManaged,
                     CanStop = hasManaged,
-                    CanOpen = backendReachable && frontendReachable
+                    CanOpen = hasManaged ? backendReady && frontendReady : backendReachable && frontendReachable
                 };
             }
         }
@@ -584,6 +664,7 @@ namespace FinanceCoreLauncher
             {
                 if (backend != null) { backend.Dispose(); backend = null; }
                 if (frontend != null) { frontend.Dispose(); frontend = null; }
+                launcherKey = null;
             }
         }
 
@@ -614,6 +695,7 @@ namespace FinanceCoreLauncher
         {
             if (backend != null && !backend.HasActiveProcesses) { backend.Dispose(); backend = null; }
             if (frontend != null && !frontend.HasActiveProcesses) { frontend.Dispose(); frontend = null; }
+            if (backend == null) launcherKey = null;
         }
 
         private static bool WaitForReady(ManagedProcess child, int port, bool isBackend, int timeoutMilliseconds)
@@ -645,11 +727,7 @@ namespace FinanceCoreLauncher
             try
             {
                 string route = isBackend ? "/api/v3/health" : "/";
-                var request = (HttpWebRequest)WebRequest.Create("http://127.0.0.1:" + port + route);
-                request.Proxy = null;
-                request.AllowAutoRedirect = false;
-                request.Timeout = 1000;
-                request.ReadWriteTimeout = 1000;
+                var request = CreateLocalRequest(port, route, 1000);
                 using (var response = (HttpWebResponse)request.GetResponse())
                 using (var reader = new StreamReader(response.GetResponseStream(), Encoding.UTF8))
                 {
@@ -671,6 +749,16 @@ namespace FinanceCoreLauncher
                 }
             }
             catch (Exception) { return false; }
+        }
+
+        private static HttpWebRequest CreateLocalRequest(int port, string route, int timeout)
+        {
+            var request = (HttpWebRequest)WebRequest.Create("http://127.0.0.1:" + port + route);
+            request.Proxy = null;
+            request.AllowAutoRedirect = false;
+            request.Timeout = timeout;
+            request.ReadWriteTimeout = timeout;
+            return request;
         }
 
         private static string Describe(ManagedProcess child, int port, bool ready, bool reachable)

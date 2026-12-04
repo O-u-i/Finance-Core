@@ -8,7 +8,7 @@ const colors = {
 };
 
 // Only plot geometry uses Number. Money and percentages come from the FC backend.
-export function lineGeometry(dates, series, width = 640) {
+export function lineGeometry(dates, series, width = 640, orderedRecords = false) {
   const height = 224, left = 64, right = width - 16, top = 12, bottom = 192;
   const values = series.flatMap(item => item.points.map(chartNumber)).filter(item => item !== null);
   const magnitude = values.reduce((maximum, value) => Math.max(maximum, Math.abs(value)), 0) || 1;
@@ -17,7 +17,11 @@ export function lineGeometry(dates, series, width = 640) {
   const high = normalized.reduce((maximum, value) => Math.max(maximum, value), 0);
   const span = high - low || 1;
   const first = Date.parse(dates[0]), last = Date.parse(dates.at(-1));
-  const x = index => last === first ? (left + right) / 2 : left + (Date.parse(dates[index]) - first) / (last - first) * (right - left);
+  const x = index => {
+    if (dates.length < 2 || (!orderedRecords && first === last)) return (left + right) / 2;
+    const fraction = orderedRecords ? index / (dates.length - 1) : (Date.parse(dates[index]) - first) / (last - first);
+    return left + fraction * (right - left);
+  };
   const y = value => bottom - (value / magnitude - low) / span * (bottom - top);
   const paths = series.map(item => {
     const segments = []; let points = [], prior = null;
@@ -37,7 +41,7 @@ export function lineGeometry(dates, series, width = 640) {
   return { height, left, right, top, bottom, paths, ticks, x, y };
 }
 
-export default function OverviewLineChart({ history, unit }) {
+export default function OverviewLineChart({ history, unit, published = false }) {
   const id = useId(), plot = useRef(null);
   const dates = history?.dates || [], available = history?.series || [];
   const [chosen, setChosen] = useState(() => available.filter(item => item.kind === 'total').slice(0, 5).map(item => item.id));
@@ -50,7 +54,8 @@ export default function OverviewLineChart({ history, unit }) {
   }, []);
   const selected = available.filter(item => chosen.includes(item.id)).slice(0, 5);
   const index = Math.min(cursor ?? dates.length - 1, dates.length - 1);
-  const geometry = lineGeometry(dates, selected, width);
+  const recordLabels = history?.recordLabels;
+  const geometry = lineGeometry(dates, selected, width, !!recordLabels);
   const toggle = identifier => setChosen(current => current.includes(identifier) ? current.filter(item => item !== identifier) : current.length < 5 ? [...current, identifier] : current);
   const pointer = event => {
     if (!dates.length) return;
@@ -104,7 +109,8 @@ export default function OverviewLineChart({ history, unit }) {
       </div>
       {!selected.length && <p className="overview-history-empty">Select accounts to compare.</p>}
     </div>
-    <div className="overview-history-date">{dates[index] || 'No dates'} <span>Living observations carried forward · Investment posted cash</span></div>
+    <div className="overview-history-date">{dates[index] || 'No dates'} <span>{recordLabels ? recordLabels[index] :
+      published ? 'Published Living records · Investment cash by day' : 'Living observations carried forward · Investment posted cash'}</span></div>
     <div className="overview-history-legend" aria-live="polite">{selected.map((item, position) => <div key={item.id} data-tone={item.segment} title={`${item.name} = ${item.formula}`}>
       <span><svg width="24" height="10" aria-hidden="true"><line x1="0" x2="24" y1="5" y2="5" stroke={color(item, position)} strokeWidth="2.5" strokeDasharray={position > 1 ? `${6 + position * 2} 4` : undefined}/></svg>{item.name}</span>
       <strong>{overviewAmount(item.points[index])}</strong>

@@ -9,7 +9,7 @@ export default function BranchedMenu({ items, activeKey, activeSection, defaultO
   const activeHasChildren = (items.find(item => item.key === activeKey)?.children?.length || 0) > 1;
   useEffect(() => {
     if (activeHasChildren) setExpanded(current => current.has(activeKey) ? current : new Set([...current, activeKey]));
-  }, [activeKey, activeHasChildren]);
+  }, [activeKey, activeHasChildren, activeSection]);
   useLayoutEffect(() => {
     const place = () => {
       const head = heads.current.get(activeKey), line = marker.current;
@@ -44,9 +44,9 @@ export default function BranchedMenu({ items, activeKey, activeSection, defaultO
           <svg className="branched-menu__lines" width="40" height={height} aria-hidden="true">
             <path d={`M ${trunk} 0 V ${rowY(kids.length - 1) - radius}`}/>
             {kids.map((kid, k) => <path key={kid.key} d={branch(k)}/>)}
-            {kids.map((kid, k) => <path key={'active-' + kid.key} className="branched-menu__reach" d={reach(k)} pathLength="1" style={{ strokeDasharray:1, strokeDashoffset:kid.key === activeSection ? 0 : 1 }}/>) }
+            {kids.map((kid, k) => <path key={'active-' + kid.key} className="branched-menu__reach" d={reach(k)} pathLength="1" style={{ strokeDasharray:1, strokeDashoffset:selected && kid.key === activeSection ? 0 : 1 }}/>) }
           </svg>
-          {kids.map(kid => <button key={kid.key} type="button" className="branched-menu__item" disabled={disabled} aria-current={kid.key === activeSection ? 'location' : undefined} tabIndex={open ? 0 : -1} onClick={() => onSection(kid.key,kid,item.key)}>{kid.label}</button>)}
+          {kids.map(kid => <button key={kid.key} type="button" className="branched-menu__item" disabled={disabled} aria-current={selected && kid.key === activeSection ? 'location' : undefined} tabIndex={open ? 0 : -1} onClick={() => onSection(kid.key,kid,item.key)}>{kid.label}</button>)}
         </div></div>
       </div>}
     </div>;

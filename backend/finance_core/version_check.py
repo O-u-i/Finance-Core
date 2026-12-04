@@ -5,12 +5,12 @@ import re
 import tomllib
 from pathlib import Path
 
+from finance_core import API_VERSION
 from finance_core.release_artifact import check as check_release_artifacts
 
 
 ROOT = Path(__file__).resolve().parents[2]
-EXPECTED = "3.10.2"
-API_VERSION = "3.11.0"
+EXPECTED = "3.11.0"
 
 
 def main() -> None:

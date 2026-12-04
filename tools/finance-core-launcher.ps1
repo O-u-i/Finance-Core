@@ -7,7 +7,7 @@ try {
         (Join-Path $PSScriptRoot 'windows-launcher-core.cs'),
         (Join-Path $PSScriptRoot 'windows-launcher-ui.cs')
     )
-    Add-Type -Path $sources -ReferencedAssemblies @('System.dll', 'System.Core.dll', 'System.Web.Extensions.dll', 'System.Windows.Forms.dll', 'System.Drawing.dll')
+    Add-Type -Path $sources -ReferencedAssemblies @('System.dll', 'System.Core.dll', 'System.Web.Extensions.dll', 'System.Windows.Forms.dll', 'System.Drawing.dll', 'System.Security.dll')
     [FinanceCoreLauncher.LauncherApp]::Run($projectRoot)
 }
 catch {

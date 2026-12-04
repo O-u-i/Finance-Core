@@ -40,6 +40,11 @@ export function Dialog({ title, children, onClose, dismissible = true, actions }
     {children}
   </dialog>;
 }
+export function DialogError({ notice }) {
+  const ref = useRef(null);
+  useEffect(() => { if (notice?.error) ref.current?.focus(); }, [notice]);
+  return notice?.error ? <p ref={ref} className="notice error" role="alert" tabIndex={-1}>{notice.text}</p> : null;
+}
 export function Help({ children, label = 'Help' }) {
   const trigger = useRef(null), bubble = useRef(null), [position, setPosition] = useState(null), tooltip = useId();
   useLayoutEffect(() => {
@@ -184,7 +189,7 @@ export function Select({ label, help, value, defaultValue, onChange, options = [
       const rect = trigger.current.getBoundingClientRect(), width = Math.min(Math.max(rect.width, 220), innerWidth - 24);
       const below = innerHeight - rect.bottom - 16, above = rect.top - 16;
       const up = below < Math.min(270, options.length * 44 + 12) && above > below;
-      setPosition({ left: Math.max(12, Math.min(rect.left, innerWidth - width - 12)), width, maxHeight: Math.max(88, Math.min(270, up ? above : below)), ...(up ? { bottom: innerHeight - rect.top + 7 } : { top: rect.bottom + 7 }), transformOrigin: up ? 'bottom left' : 'top left' });
+      setPosition({ left: Math.max(12, Math.min(rect.left, innerWidth - width - 12)), width, maxHeight: Math.max(88, Math.min(270, up ? above : below)), ...(up ? { top: 'auto', bottom: innerHeight - rect.top + 7 } : { top: rect.bottom + 7 }), transformOrigin: up ? 'bottom left' : 'top left' });
     };
     measure(); window.addEventListener('resize', measure); window.addEventListener('scroll', measure, true);
     return () => { window.removeEventListener('resize', measure); window.removeEventListener('scroll', measure, true); };

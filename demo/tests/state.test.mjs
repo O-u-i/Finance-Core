@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createClient, createCoordinator, downloadPrivate, validationMatches, readLedgerPaths } from '../src/api.js';
+import { createClient, createCoordinator, downloadPrivate, fetchVaultBackup, inspectVaultBackup, validationMatches, readLedgerPaths } from '../src/api.js';
 
 test('new reads abort old requests and discard results across workspace/view changes', () => {
   const gate = createCoordinator(); const old = gate.read(); const latest = gate.read();
@@ -88,4 +88,32 @@ test('shared private downloads stay Workspace scoped and preserve JSON decimals 
   assert.deepEqual(calls, [['synthetic-vault','/vault-backup'],['synthetic-vault','/segments/living/export.csv']]);
   assert.ok(links.every(link => link.clicked && link.removed));
   assert.equal(revoked.length, 2);
+});
+
+test('Vault backup fetch and restore send an unwrapped document without changing hashed numbers', async () => {
+  const original = '{"formatVersion":3,"schemaVersion":3,"payload":{"fixture":[4000.0,9007199254740993,"a } with \\"quotes\\""]},"sha256":"fixture"}';
+  const calls = [];
+  const api = createClient(async (path, {method, body}) => {
+    calls.push([path, method, body]);
+    const failure = path === '/api/v3/workspaces/occupied/vault-backup/restore';
+    // Backends that only accept the document (not the response envelope) must still work.
+    if (method === 'POST') assert.equal(body, original);
+    return new Response(failure ? '{"error":{"code":"INVALID_REQUEST","message":"Target must be empty."}}' :
+      method === 'POST' ? '{"restored":{"fixture":1}}' : `{"data":${original},"workspaceId":"source"}`,
+      {status: failure ? 422 : 200, headers: {'Content-Type': 'application/json'}});
+  });
+  const backup = await fetchVaultBackup(api, 'source', 3);
+  assert.deepEqual(backup, {text: original, formatVersion: 3, schemaVersion: 3});
+  for (const wrapper of [original, `{\n  "workspaceId": "source",\n  "data": ${original}\n}`, `{"data":${original}}`]) {
+    assert.deepEqual(inspectVaultBackup(wrapper), backup);
+  }
+  assert.throws(() => inspectVaultBackup('{"data":{"journalEntries":[]}}'), /not a JSON, CSV or segment export/);
+  assert.throws(() => inspectVaultBackup('{broken'), /not valid JSON/);
+  assert.throws(() => inspectVaultBackup(`{"data":${original},"notAnEnvelope":true}`), /not a JSON, CSV or segment export/);
+  await assert.rejects(fetchVaultBackup(api, 'source', 4), /does not match/);
+  await api.ledger('target', '/vault-backup/restore', {method:'POST', body:backup.text});
+  assert.deepEqual(calls[0], ['/api/v3/workspaces/source/vault-backup', undefined, undefined]);
+  assert.deepEqual(calls[2], ['/api/v3/workspaces/target/vault-backup/restore', 'POST', original]);
+  await assert.rejects(api.ledger('occupied', '/vault-backup/restore', {method:'POST', body:backup.text, responseType:'text'}),
+    error => error.status === 422 && error.message === 'Target must be empty.');
 });

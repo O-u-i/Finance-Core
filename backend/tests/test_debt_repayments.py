@@ -83,7 +83,7 @@ def test_full_backup_preserves_debt_history_and_legacy_export_refuses_loss(tmp_p
         assert confirm(api, pending).status_code == 200
         saved = api.get(ARRANGEMENTS).json()['data']
         backup = api.get('/api/v2/vault-backup').json()['data']
-        assert backup['formatVersion'] == 4 and backup['schemaVersion'] == 3
+        assert backup['formatVersion'] == 5 and backup['schemaVersion'] == 4
         assert api.get('/api/v2/backup').status_code == 409
         assert api.delete('/api/v2/accounts/debt').status_code == 422
         assert api.post('/api/v2/vault-backup/restore', json=backup).status_code == 422
@@ -187,28 +187,36 @@ def test_restore_refuses_tampered_confirmation_atomically(tmp_path):
         assert api.get('/api/v2/vault-backup').json()['data']['sha256'] == before
 
 
-@pytest.mark.parametrize('format_version', [3, 4])
+@pytest.mark.parametrize('format_version', [3, 4, 5])
 def test_legacy_restore_cannot_bypass_owner_gate_for_full_vault_history(tmp_path, format_version):
     with client(tmp_path) as api:
-        if format_version == 4:
+        if format_version >= 4:
             debt_foundation(api)
             pending = api.post(ARRANGEMENTS, json=draft(api)).json()['data']
             assert confirm(api, pending).status_code == 200
         else:
             foundation(api)
         backup = api.get('/api/v2/vault-backup').json()['data']
-        assert backup['formatVersion'] == format_version
+        if format_version < 5:
+            from finance_core.schema_migration import V4_TABLES, fingerprint
+            for table in V4_TABLES:
+                del backup['payload'][table]
+            if format_version == 3:
+                del backup['payload']['debt_repayment_arrangements_v3']
+            backup.update(formatVersion=format_version, schemaVersion=3, sha256=fingerprint(backup['payload']))
         created = api.post('/api/v3/workspaces', json={'displayName': 'Scoped restore target', 'kind': 'sandbox'}).json()['data']
         api.prefix = '/api/v3/workspaces/' + created['id']
         token = api.post('/api/v3/access-tokens', json={'name': 'Synthetic ledger writer', 'workspaceIds': [created['id']],
             'scopes': ['ledger:read', 'ledger:write']}).json()['token']
         before = api.get('/api/v2/vault-backup').json()['data']['sha256']
-        response = api.post('/api/v2/backup/restore', json=backup, headers={'Authorization': 'Bearer ' + token})
-        assert response.status_code == 403
-        assert response.json()['error']['code'] == 'TOKEN_SCOPE_DENIED'
+        for document in (backup, {'data': backup, 'workspaceId': created['id']}):
+            response = api.post('/api/v2/backup/restore', json=document, headers={'Authorization': 'Bearer ' + token})
+            assert response.status_code == 403
+            assert response.json()['error']['code'] == 'TOKEN_SCOPE_DENIED'
         assert api.get('/api/v2/vault-backup').json()['data']['sha256'] == before
         assert api.post('/api/v2/backup/restore', json=backup).status_code == 201
-        assert api.get('/api/v2/vault-backup').json()['data']['sha256'] == backup['sha256']
+        result = api.get('/api/v2/vault-backup').json()['data']['payload']
+        assert {table: result[table] for table in backup['payload']} == backup['payload']
 
 
 def test_invalid_backup_version_is_validation_failure_not_partial_restore_or_internal_error(tmp_path):

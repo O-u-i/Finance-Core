@@ -1,7 +1,11 @@
 from __future__ import annotations
 
+import re
+import secrets
 from contextlib import asynccontextmanager
 from datetime import datetime
+from threading import Lock
+from time import monotonic
 from typing import Any, AsyncIterator, Literal
 from uuid import uuid4
 from urllib.parse import urlsplit
@@ -9,10 +13,12 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, Body, Cookie, Depends, Header, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
+from starlette.responses import PlainTextResponse
 
-from finance_core import __version__
+from finance_core import API_VERSION, __version__
 from finance_core.api_v2 import create_v2_router
 from finance_core.contracts_v3 import (
+    AccessTokenRevealResponse,
     BEARER_OR_SESSION_SECURITY,
     CurrentAccessTokenResponse,
     ReaderGrant,
@@ -25,9 +31,11 @@ from finance_core.contracts_v3 import (
     WorkspaceMutationResponse,
 )
 from finance_core.registry import Actor, OWNER_USER_ID, REGISTRY_SCHEMA_VERSION, Registry
+from finance_core.schema_migration import CURRENT_SCHEMA
 
 
 SESSION_COOKIE = "fc_session"
+LAUNCH_TICKET_PATTERN = r"^[0-9a-f]{64}$"
 
 
 class V3Model(BaseModel):
@@ -36,6 +44,10 @@ class V3Model(BaseModel):
 
 class SessionRequest(V3Model):
     admin_token: str = Field(alias="adminToken", min_length=1)
+
+
+class LauncherSessionRequest(V3Model):
+    ticket: str = Field(min_length=64, max_length=64, pattern=LAUNCH_TICKET_PATTERN)
 
 
 class WorkspaceCreate(V3Model):
@@ -54,6 +66,7 @@ class AccessTokenCreate(V3Model):
     scopes: list[Literal["ledger:read", "ledger:write"]] = Field(min_length=1)
     expires_at: datetime | None = Field(default=None, alias="expiresAt")
     read_grant: ReaderGrant | None = Field(default=None, alias='readGrant')
+    remember: bool = Field(default=False, description='Allow the owner to show this token again.')
 
 
 class PermanentDeletionRequest(V3Model):
@@ -156,7 +169,9 @@ async def workspace_context(
         request.state.operation_undo = handle.repository.latest_undo() if write else None
 
 
-def create_v3_routers(admin_token: str) -> tuple[APIRouter, APIRouter]:
+def create_v3_routers(
+    admin_token: str, *, launcher_key: str = "", launcher_origin: str = "",
+) -> tuple[APIRouter, APIRouter]:
     router = APIRouter(prefix="/api/v3")
 
     @router.get("/health", response_model=HealthResponse)
@@ -167,27 +182,23 @@ def create_v3_routers(admin_token: str) -> tuple[APIRouter, APIRouter]:
             "status": "ok",
             "service": "finance-core",
             "serviceVersion": __version__,
-            "apiVersion": "3.11.0",
-            "ledgerSchemaVersion": 3,
+            "apiVersion": API_VERSION,
+            "ledgerSchemaVersion": CURRENT_SCHEMA,
             "registrySchemaVersion": REGISTRY_SCHEMA_VERSION,
-            "supportedApiVersions": ["3.0.0", "3.1.0", "3.1.1", "3.2.0", "3.3.0", "3.4.0", "3.5.0", "3.6.0", "3.7.0", "3.8.0", "3.9.0", "3.10.0", "3.11.0"],
+            "supportedApiVersions": ["3.0.0", "3.1.0", "3.1.1", "3.2.0", "3.3.0", "3.4.0", "3.5.0", "3.6.0", "3.7.0", "3.8.0", "3.9.0", "3.10.0", API_VERSION],
             "buildCommit": request.app.state.build_commit,
             "releaseCommit": request.app.state.release_commit,
             "capabilities": [
                 "workspace-vaults", "workspace-scoped-api", "scoped-access-tokens",
                 "reversible-business-cud", "reversible-workspace-quarantine",
                 "decimal-strings", "aggregate-ledger", "linked-reversal",
+                "versioned-cash-flow-plans", "published-living-records", "record-period-comparisons",
             ],
         }
 
-    @router.post(
-        "/session", response_model=LedgerResponse, response_model_exclude_unset=True,
-        responses=STANDARD_ERROR_RESPONSES,
-    )
-    def create_session(payload: SessionRequest, response: Response, request: Request) -> dict[str, Any]:
-        require_local_origin(request)
+    def issue_admin_session(provided_token: str, response: Response, request: Request) -> dict[str, Any]:
         try:
-            secret, metadata = registry(request).create_session(payload.admin_token, admin_token)
+            secret, metadata = registry(request).create_session(provided_token, admin_token)
         except PermissionError as error:
             raise HTTPException(401, detail={"code": "AUTH_REQUIRED", "message": str(error)}) from error
         response.set_cookie(
@@ -196,6 +207,53 @@ def create_v3_routers(admin_token: str) -> tuple[APIRouter, APIRouter]:
             max_age=12 * 60 * 60, path="/api/v3",
         )
         return {"data": metadata}
+
+    @router.post(
+        "/session", response_model=LedgerResponse, response_model_exclude_unset=True,
+        responses=STANDARD_ERROR_RESPONSES,
+    )
+    def create_session(payload: SessionRequest, response: Response, request: Request) -> dict[str, Any]:
+        require_local_origin(request)
+        return issue_admin_session(payload.admin_token, response, request)
+
+    origin_match = re.fullmatch(r"http://(127\.0\.0\.1:([1-9][0-9]{0,4}))", launcher_origin)
+    if admin_token and re.fullmatch(LAUNCH_TICKET_PATTERN, launcher_key) and origin_match and int(origin_match[2]) <= 65535:
+        launcher_host = origin_match[1]
+        pending_ticket: tuple[str, float] | None = None
+        ticket_lock = Lock()
+
+        @router.post("/_launcher/ticket", include_in_schema=False)
+        def issue_launcher_ticket(request: Request) -> Response:
+            nonlocal pending_ticket
+            proof = bearer_secret(request.headers.get("authorization")) or ""
+            if (not request.client or request.client.host != "127.0.0.1" or "origin" in request.headers
+                    or not re.fullmatch(LAUNCH_TICKET_PATTERN, proof) or not secrets.compare_digest(proof, launcher_key)):
+                raise HTTPException(403, detail="Launcher authorization is required.")
+            ticket = secrets.token_hex(32)
+            with ticket_lock:
+                # Only the most recent explicit Open action is valid.
+                pending_ticket = (ticket, monotonic() + 60)
+            return PlainTextResponse(ticket, headers={"Cache-Control": "no-store"})
+
+        @router.post("/_launcher/session", include_in_schema=False)
+        def redeem_launcher_ticket(
+            payload: LauncherSessionRequest, request: Request,
+            session: str | None = Cookie(default=None, alias=SESSION_COOKIE),
+        ) -> Response:
+            nonlocal pending_ticket
+            if (not request.client or request.client.host != "127.0.0.1"
+                    or request.headers.getlist("host") != [launcher_host]
+                    or request.headers.getlist("origin") != [launcher_origin]):
+                raise HTTPException(403, detail="Launcher sign-in requires the local Finance Core page.")
+            with ticket_lock:
+                if (pending_ticket is None or monotonic() >= pending_ticket[1]
+                        or not secrets.compare_digest(payload.ticket, pending_ticket[0])):
+                    raise HTTPException(401, detail="The launcher sign-in has expired. Open Finance Core from the launcher again.")
+                pending_ticket = None
+            response = Response(status_code=204, headers={"Cache-Control": "no-store"})
+            if registry(request).authenticate_session(session) is None:
+                issue_admin_session(admin_token, response, request)
+            return response
 
     @router.delete(
         "/session", response_model=LedgerResponse, response_model_exclude_unset=True,
@@ -348,6 +406,7 @@ def create_v3_routers(admin_token: str) -> tuple[APIRouter, APIRouter]:
                 payload.name, payload.workspace_ids, list(payload.scopes),
                 payload.expires_at.isoformat() if payload.expires_at else None,
                 payload.read_grant.model_dump(by_alias=True) if payload.read_grant else None,
+                remember=payload.remember,
             )
         except LookupError as error:
             raise HTTPException(404, detail={"code": "WORKSPACE_NOT_FOUND", "message": str(error)}) from error
@@ -355,7 +414,25 @@ def create_v3_routers(admin_token: str) -> tuple[APIRouter, APIRouter]:
             raise HTTPException(422, detail={"code": "INVALID_REQUEST", "message": str(error)}) from error
         registry(request).audit(str(uuid4()), actor, None, "access-token.create", "success")
         response.headers['Cache-Control'] = 'no-store'
-        return {"data": metadata, "token": secret, "displayOnce": True}
+        return {"data": metadata, "token": secret, "displayOnce": not payload.remember}
+
+    @router.post(
+        '/access-tokens/{token_id}/reveal', response_model=AccessTokenRevealResponse,
+        responses=STANDARD_ERROR_RESPONSES,
+        openapi_extra={'security': SESSION_SECURITY, 'x-fc-required-actor': 'owner-session'},
+    )
+    def reveal_token(token_id: str, request: Request, response: Response,
+                     actor: Actor = Depends(require_admin)) -> dict[str, str]:
+        store = registry(request)
+        try:
+            secret = store.reveal_access_token(token_id)
+        except LookupError as error:
+            raise HTTPException(404, detail={'code': 'TOKEN_NOT_FOUND', 'message': str(error)}) from error
+        except ValueError as error:
+            raise HTTPException(409, detail={'code': 'TOKEN_NOT_REVEALABLE', 'message': str(error)}) from error
+        store.audit(str(uuid4()), actor, None, 'access-token.reveal', 'success')
+        response.headers['Cache-Control'] = 'no-store'
+        return {'token': secret}
 
     @router.post(
         "/access-tokens/{token_id}/revoke", response_model=LedgerResponse, response_model_exclude_unset=True,
@@ -437,6 +514,6 @@ def create_v3_routers(admin_token: str) -> tuple[APIRouter, APIRouter]:
         prefix="/api/v3/workspaces/{workspace_id}",
         dependencies=[Depends(workspace_context, scope="function")],
         service_version=__version__,
-        api_version="3.11.0",
+        api_version=API_VERSION,
     )
     return router, scoped

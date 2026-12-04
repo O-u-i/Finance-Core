@@ -13,7 +13,12 @@ const sidebar = 'React Bits BranchedMenu · source revision d9085a5d6cb62a1c7512
   + 'Adapted for controlled FC page/section navigation, keyboard buttons, reduced motion and desktop layout. No Hugeicons dependency.\n'
   + readFileSync('public/REACT-BITS-LICENSE.txt', 'utf8').trim() + '\n';
 if (!sidebar.includes('MIT + Commons Clause') || !sidebar.includes('Copyright (c) 2026 David Haz')) throw new Error('Reviewed sidebar license missing.');
-const notice = `Finance Core frontend third-party notices\n\n${[...sections, sidebar].join('\n---\n\n')}`;
+const galaxy = 'React Bits Galaxy · source revision c11eb578ae1c50f0cc04116554a4f23d58ccb24f\n'
+  + 'https://github.com/DavidHDev/react-bits/tree/c11eb578ae1c50f0cc04116554a4f23d58ccb24f\n'
+  + 'Used only as the Finance Core Overview balance summary background. Pointer redraws are bounded to that surface. No new runtime dependency.\n'
+  + readFileSync('tools/react-bits-galaxy-LICENSE.txt', 'utf8').trim() + '\n';
+if (!galaxy.includes('MIT + Commons Clause') || !galaxy.includes('Copyright (c) 2026 David Haz')) throw new Error('Galaxy license missing.');
+const notice = `Finance Core frontend third-party notices\n\n${[...sections, sidebar, galaxy].join('\n---\n\n')}`;
 if (process.argv.includes('--check')) {
   const version = JSON.parse(readFileSync('package.json', 'utf8')).version;
   const root = `dist/v${version}`;

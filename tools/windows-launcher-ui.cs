@@ -5,7 +5,10 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Security.Principal;
+using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
@@ -51,11 +54,24 @@ namespace FinanceCoreLauncher
         string ProcessValue(string name);
         string UserValue(string name);
         IDictionary<string, string> ProcessEnvironment();
+        string ReadRegisteredCredential();
+        void RegisterCredential(string value);
         void OpenUrl(string url);
     }
 
     public sealed class WindowsLauncherHost : ILauncherHost
     {
+        private readonly string credentialPath;
+
+        public WindowsLauncherHost() : this(Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Finance Core", "launcher.dpapi")) { }
+
+        public WindowsLauncherHost(string credentialPath)
+        {
+            if (!Path.IsPathRooted(credentialPath)) throw new ArgumentException("Windows local storage is unavailable.");
+            this.credentialPath = credentialPath;
+        }
+
         public string ProcessValue(string name) { return Environment.GetEnvironmentVariable(name, EnvironmentVariableTarget.Process); }
         public string UserValue(string name) { return Environment.GetEnvironmentVariable(name, EnvironmentVariableTarget.User); }
 
@@ -70,6 +86,34 @@ namespace FinanceCoreLauncher
             return result;
         }
 
+        public string ReadRegisteredCredential()
+        {
+            byte[] protectedValue;
+            try { protectedValue = File.ReadAllBytes(credentialPath); }
+            catch (FileNotFoundException) { return null; }
+            catch (DirectoryNotFoundException) { return null; }
+            byte[] plaintext = ProtectedData.Unprotect(protectedValue, null, DataProtectionScope.CurrentUser);
+            try { return Encoding.UTF8.GetString(plaintext); }
+            finally { Array.Clear(plaintext, 0, plaintext.Length); }
+        }
+
+        public void RegisterCredential(string value)
+        {
+            byte[] plaintext = Encoding.UTF8.GetBytes(value);
+            byte[] protectedValue;
+            try { protectedValue = ProtectedData.Protect(plaintext, null, DataProtectionScope.CurrentUser); }
+            finally { Array.Clear(plaintext, 0, plaintext.Length); }
+            Directory.CreateDirectory(Path.GetDirectoryName(credentialPath));
+            string pending = credentialPath + "." + Guid.NewGuid().ToString("N");
+            try
+            {
+                using (var file = new FileStream(pending, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    file.Write(protectedValue, 0, protectedValue.Length);
+                File.Move(pending, credentialPath);
+            }
+            finally { if (File.Exists(pending)) File.Delete(pending); }
+        }
+
         public void OpenUrl(string url)
         {
             var info = BrowserStartInfo(Environment.GetFolderPath(Environment.SpecialFolder.Windows), url, ProcessEnvironment());
@@ -78,20 +122,19 @@ namespace FinanceCoreLauncher
 
         public static ProcessStartInfo BrowserStartInfo(string windowsDirectory, string url, IDictionary<string, string> parent)
         {
-            if (!String.Equals(url, "http://127.0.0.1:5174/", StringComparison.Ordinal))
-                throw new ArgumentException("Only the managed local frontend can be opened.");
-            var info = new ProcessStartInfo(Path.Combine(windowsDirectory, "explorer.exe"), url)
+            if (!Regex.IsMatch(url, @"\Ahttp://127\.0\.0\.1:5174/(?:#launch=[0-9a-f]{64})?\z"))
+                throw new ArgumentException("Only the local Finance Core frontend can be opened.");
+            // The shell's start command opens the default HTTP browser and retains the sign-in fragment.
+            var info = new ProcessStartInfo(Path.Combine(windowsDirectory, "System32", "cmd.exe"),
+                "/d /e:on /c start \"\" \"" + url + "\"")
             {
                 UseShellExecute = false,
                 CreateNoWindow = true
             };
             info.EnvironmentVariables.Clear();
-            foreach (var item in parent)
-            {
-                if (String.Equals(item.Key, "FINANCE_CORE_ADMIN_TOKEN", StringComparison.OrdinalIgnoreCase) ||
-                    String.Equals(item.Key, "FINANCE_CORE_DATA_ROOT", StringComparison.OrdinalIgnoreCase)) continue;
-                info.EnvironmentVariables[item.Key] = item.Value;
-            }
+            var environment = new Dictionary<string, string>(parent, StringComparer.OrdinalIgnoreCase);
+            Configuration.RemovePrivateSettings(environment);
+            foreach (var item in environment) info.EnvironmentVariables[item.Key] = item.Value;
             return info;
         }
 
@@ -99,37 +142,54 @@ namespace FinanceCoreLauncher
 
     public static class LauncherApp
     {
+        [DllImport("user32.dll")]
+        private static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+        [DllImport("user32.dll")]
+        private static extern bool SetProcessDPIAware();
+
+        public static IntPtr EnterDpiContext()
+        {
+            // The PowerShell host owns the process. Set DPI awareness on our UI thread before creating any windows.
+            try
+            {
+                IntPtr previous = SetThreadDpiAwarenessContext(new IntPtr(-4)); // Per-monitor aware v2
+                if (previous != IntPtr.Zero) return previous;
+                return SetThreadDpiAwarenessContext(new IntPtr(-2)); // System aware on older Windows
+            }
+            catch (EntryPointNotFoundException) { SetProcessDPIAware(); return IntPtr.Zero; }
+        }
+
         public static void Run(string projectRoot)
         {
-            using (var identity = WindowsIdentity.GetCurrent())
-            using (var instance = new LauncherInstance(identity.User.Value))
+            IntPtr previous = EnterDpiContext();
+            try
             {
-                if (!instance.IsOwner) { instance.ActivateExisting(); return; }
-                Application.EnableVisualStyles();
-                Application.SetCompatibleTextRenderingDefault(false);
-                using (var form = new LauncherForm(projectRoot, new WindowsLauncherHost(), null))
+                using (var identity = WindowsIdentity.GetCurrent())
+                using (var instance = new LauncherInstance(identity.User.Value))
                 {
-                    form.ActivationMessage = instance.ActivationMessage;
-                    Application.Run(form);
+                    if (!instance.IsOwner) { instance.ActivateExisting(); return; }
+                    Application.EnableVisualStyles();
+                    Application.SetCompatibleTextRenderingDefault(false);
+                    using (var form = new LauncherForm(projectRoot, new WindowsLauncherHost(), null))
+                    {
+                        form.ActivationMessage = instance.ActivationMessage;
+                        Application.Run(form);
+                    }
                 }
             }
+            finally { if (previous != IntPtr.Zero) SetThreadDpiAwarenessContext(previous); }
         }
     }
 
     public enum StopChoice { Wait, Retry, Force, Cancel }
     public enum CredentialSource { User, Process, Input, Cancel }
 
-    public sealed class CredentialInput
-    {
-        public string Value { get; set; }
-    }
-
     public interface ILauncherPrompts
     {
         bool ConfirmStop(IWin32Window owner);
         StopChoice ChooseStopTimeout(IWin32Window owner);
         bool ConfirmForceStop(IWin32Window owner);
-        CredentialInput RequestCredential(IWin32Window owner);
+        string RequestCredential(IWin32Window owner);
         CredentialSource ChooseCredentialSource(IWin32Window owner);
     }
 
@@ -155,10 +215,10 @@ namespace FinanceCoreLauncher
                 "Force Stop", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
         }
 
-        public CredentialInput RequestCredential(IWin32Window owner)
+        public string RequestCredential(IWin32Window owner)
         {
             using (var dialog = new CredentialDialog())
-                return dialog.ShowDialog(owner) == DialogResult.OK ? dialog.Input : null;
+                return dialog.ShowDialog(owner) == DialogResult.OK ? dialog.Credential : null;
         }
 
         public CredentialSource ChooseCredentialSource(IWin32Window owner)
@@ -173,47 +233,57 @@ namespace FinanceCoreLauncher
     {
         private readonly TextBox value;
         private readonly Label error;
-        public CredentialInput Input { get; private set; }
+        public string Credential { get; private set; }
 
         public CredentialDialog()
         {
-            Text = "Administrator Credential";
+            SuspendLayout();
+            Text = "Register This Windows User";
             StartPosition = FormStartPosition.CenterParent;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MinimizeBox = false;
             MaximizeBox = false;
-            ClientSize = new Size(460, 190);
+            AutoScaleDimensions = new SizeF(96, 96);
+            AutoScaleMode = AutoScaleMode.Dpi;
+            ClientSize = new Size(460, 222);
             Font = new Font("Segoe UI", 10, FontStyle.Regular, GraphicsUnit.Point);
-            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(18), RowCount = 5, ColumnCount = 1 };
+            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(18), RowCount = 6, ColumnCount = 1 };
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
-            layout.Controls.Add(new Label { Text = "Administrator token", Dock = DockStyle.Fill }, 0, 0);
+            layout.Controls.Add(new Label
+            {
+                Text = "Enter the administrator token once. Finance Core saves it for this Windows user.",
+                Dock = DockStyle.Fill
+            }, 0, 0);
+            layout.Controls.Add(new Label { Text = "Administrator token", Dock = DockStyle.Fill }, 0, 1);
             value = new TextBox { Dock = DockStyle.Fill, UseSystemPasswordChar = true, AccessibleName = "Administrator token" };
-            layout.Controls.Add(value, 0, 1);
+            layout.Controls.Add(value, 0, 2);
             var show = new CheckBox { Text = "Show token", AutoSize = true };
             show.CheckedChanged += delegate { value.UseSystemPasswordChar = !show.Checked; };
-            layout.Controls.Add(show, 0, 2);
+            layout.Controls.Add(show, 0, 3);
             error = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft };
-            layout.Controls.Add(error, 0, 3);
+            layout.Controls.Add(error, 0, 4);
             var buttons = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false };
-            var use = new Button { Text = "Use for session", Width = 135, Height = 30 };
+            var use = new Button { Text = "Register", Width = 135, Height = 30 };
             var cancel = new Button { Text = "Cancel", Width = 100, Height = 30, DialogResult = DialogResult.Cancel };
             use.Click += delegate { Accept(); };
             buttons.Controls.Add(use);
             buttons.Controls.Add(cancel);
-            layout.Controls.Add(buttons, 0, 4);
+            layout.Controls.Add(buttons, 0, 5);
             Controls.Add(layout);
             AcceptButton = use;
             CancelButton = cancel;
+            ResumeLayout(true);
         }
 
         private void Accept()
         {
-            if (String.IsNullOrEmpty(value.Text)) { error.Text = "Enter a credential."; return; }
-            Input = new CredentialInput { Value = value.Text };
+            if (String.IsNullOrWhiteSpace(value.Text)) { error.Text = "Enter an administrator token."; return; }
+            Credential = value.Text;
             value.Clear();
             DialogResult = DialogResult.OK;
             Close();
@@ -227,17 +297,20 @@ namespace FinanceCoreLauncher
 
         public CredentialSourceDialog()
         {
-            Text = "Choose Credential Source";
+            SuspendLayout();
+            Text = "Register This Windows User";
             StartPosition = FormStartPosition.CenterParent;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MinimizeBox = false;
             MaximizeBox = false;
+            AutoScaleDimensions = new SizeF(96, 96);
+            AutoScaleMode = AutoScaleMode.Dpi;
             ClientSize = new Size(500, 210);
             Font = new Font("Segoe UI", 10, FontStyle.Regular, GraphicsUnit.Point);
             var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(18), RowCount = 5, ColumnCount = 1 };
             for (int i = 0; i < 4; i++) layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            layout.Controls.Add(new Label { Text = "Credential sources differ. Choose one:", Dock = DockStyle.Fill }, 0, 0);
+            layout.Controls.Add(new Label { Text = "Choose which credential to save for this Windows user.", Dock = DockStyle.Fill }, 0, 0);
             user = new RadioButton { Text = "Windows user environment", Checked = true, AutoSize = true };
             process = new RadioButton { Text = "Inherited process environment", AutoSize = true };
             input = new RadioButton { Text = "Enter a different credential", AutoSize = true };
@@ -245,7 +318,7 @@ namespace FinanceCoreLauncher
             layout.Controls.Add(process, 0, 2);
             layout.Controls.Add(input, 0, 3);
             var buttons = new FlowLayoutPanel { Dock = DockStyle.Fill };
-            var accept = new Button { Text = "Continue", Width = 100, Height = 30 };
+            var accept = new Button { Text = "Use selected", Width = 110, Height = 30 };
             var cancel = new Button { Text = "Cancel", Width = 100, Height = 30, DialogResult = DialogResult.Cancel };
             accept.Click += delegate
             {
@@ -259,6 +332,7 @@ namespace FinanceCoreLauncher
             Controls.Add(layout);
             AcceptButton = accept;
             CancelButton = cancel;
+            ResumeLayout(true);
         }
     }
 
@@ -268,11 +342,14 @@ namespace FinanceCoreLauncher
 
         public StopTimeoutDialog()
         {
+            SuspendLayout();
             Text = "Services Still Running";
             StartPosition = FormStartPosition.CenterParent;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MinimizeBox = false;
             MaximizeBox = false;
+            AutoScaleDimensions = new SizeF(96, 96);
+            AutoScaleMode = AutoScaleMode.Dpi;
             ClientSize = new Size(540, 150);
             Font = SystemFonts.MessageBoxFont;
             var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(16), RowCount = 2, ColumnCount = 1 };
@@ -291,6 +368,7 @@ namespace FinanceCoreLauncher
             AddChoice(buttons, "Cancel", StopChoice.Cancel);
             layout.Controls.Add(buttons, 0, 1);
             Controls.Add(layout);
+            ResumeLayout(true);
         }
 
         private void AddChoice(FlowLayoutPanel panel, string text, StopChoice choice)
@@ -312,7 +390,7 @@ namespace FinanceCoreLauncher
         private readonly int stopTimeoutMilliseconds;
         private readonly LauncherController controller;
         private readonly Label credentialStatus, dataStatus, backendStatus, frontendStatus, messageStatus;
-        private readonly Button startButton, stopButton, refreshButton, openButton, credentialButton;
+        private readonly Button startButton, stopButton, refreshButton, openButton;
         private readonly PictureBox brandLogo;
         private Icon brandIcon;
         private readonly Timer statusTimer;
@@ -327,7 +405,8 @@ namespace FinanceCoreLauncher
         private bool refreshing;
         private bool observedReady;
         private int stateGeneration;
-        private string temporaryCredential;
+        private string registeredCredential;
+        private bool credentialUnavailable;
         public uint ActivationMessage { get; set; }
 
         public LauncherForm(string projectRoot, ILauncherHost host, LaunchSpecification template)
@@ -347,6 +426,7 @@ namespace FinanceCoreLauncher
             controller = template == null ? new LauncherController() :
                 new LauncherController(template.BackendPort, template.FrontendPort);
 
+            SuspendLayout(); // Scale the finished layout once, after all 96-DPI dimensions are assigned.
             Text = "Finance Core Launcher";
             StartPosition = FormStartPosition.CenterScreen;
             highContrast = SystemInformation.HighContrast;
@@ -368,12 +448,11 @@ namespace FinanceCoreLauncher
             {
                 Dock = DockStyle.Fill,
                 Padding = new Padding(20),
-                ColumnCount = 3,
+                ColumnCount = 2,
                 RowCount = 7
             };
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 130));
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 115));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
             for (int i = 0; i < 4; i++) layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
@@ -404,18 +483,15 @@ namespace FinanceCoreLauncher
             header.Controls.Add(brandLogo, 0, 0);
             header.Controls.Add(title, 1, 0);
             layout.Controls.Add(header, 0, 0);
-            layout.SetColumnSpan(header, 3);
-            credentialStatus = AddStatus(layout, 1, "Credential", "credentialStatus", highContrast);
+            layout.SetColumnSpan(header, 2);
+            credentialStatus = AddStatus(layout, 1, "Windows sign-in", "credentialStatus", highContrast);
             dataStatus = AddStatus(layout, 2, "Data source", "dataStatus", highContrast);
             backendStatus = AddStatus(layout, 3, "Backend", "backendStatus", highContrast);
             frontendStatus = AddStatus(layout, 4, "Frontend", "frontendStatus", highContrast);
 
-            credentialButton = new Button { Text = "Credential...", Dock = DockStyle.Fill, Name = "credentialButton" };
-            StyleButton(credentialButton, false, highContrast);
-            layout.Controls.Add(credentialButton, 2, 1);
             messageStatus = new Label { Name = "messageStatus", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft };
             layout.Controls.Add(messageStatus, 0, 5);
-            layout.SetColumnSpan(messageStatus, 3);
+            layout.SetColumnSpan(messageStatus, 2);
 
             var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, FlowDirection = FlowDirection.LeftToRight };
             startButton = AddButton(actions, "Start", "startButton", 90);
@@ -427,17 +503,18 @@ namespace FinanceCoreLauncher
             StyleButton(refreshButton, false, highContrast);
             StyleButton(openButton, false, highContrast);
             layout.Controls.Add(actions, 0, 6);
-            layout.SetColumnSpan(actions, 3);
+            layout.SetColumnSpan(actions, 2);
             startButton.Click += StartClicked;
             stopButton.Click += StopClicked;
-            credentialButton.Click += CredentialClicked;
             openButton.Click += OpenClicked;
-            refreshButton.Click += delegate { stateGeneration++; messageStatus.Text = ""; RefreshView(); };
+            refreshButton.Click += delegate { stateGeneration++; messageStatus.Text = ""; ReadRegistration(); RefreshView(); };
             FormClosing += ClosingRequested;
             statusTimer = new Timer { Interval = 1500 };
             statusTimer.Tick += RefreshTick;
             Shown += delegate { statusTimer.Start(); };
             FormClosed += delegate { statusTimer.Stop(); statusTimer.Dispose(); controller.Dispose(); if (brandLogo.Image != null) brandLogo.Image.Dispose(); if (brandIcon != null) brandIcon.Dispose(); };
+            ResumeLayout(true);
+            ReadRegistration();
             RefreshView();
         }
 
@@ -563,15 +640,19 @@ namespace FinanceCoreLauncher
 
         private void RefreshConfiguration()
         {
-            var credential = Configuration.CheckCredentials(host.ProcessValue("FINANCE_CORE_ADMIN_TOKEN"),
-                host.UserValue("FINANCE_CORE_ADMIN_TOKEN"));
-            credentialStatus.Text = !String.IsNullOrEmpty(temporaryCredential) ? "Configured (temporary)" :
-                credential.Code == "INPUT_REQUIRED" ? "Not configured" :
-                credential.Code == "NEEDS_SELECTION" ? "Selection required" : "Configured (" + credential.DefaultSource + ")";
+            if (credentialUnavailable) credentialStatus.Text = "Saved credential unavailable";
+            else if (registeredCredential != null) credentialStatus.Text = "Registered on this computer";
+            else
+            {
+                var credential = Configuration.CheckCredentials(host.ProcessValue("FINANCE_CORE_ADMIN_TOKEN"),
+                    host.UserValue("FINANCE_CORE_ADMIN_TOKEN"));
+                credentialStatus.Text = credential.Code == "READY" ? "Existing credential available" : "Set up on first start";
+            }
             var root = Configuration.CheckDataRoot(host.ProcessValue("FINANCE_CORE_DATA_ROOT"),
                 host.UserValue("FINANCE_CORE_DATA_ROOT"), projectRoot);
             dataStatus.Text = root.Code == "DATA_ROOT_CONFLICT" ? "Configuration conflict" :
                 root.Code == "DATA_ROOT_INVALID" ? "Invalid configuration" :
+                root.Code == "FIRST_RUN" ? "Default (new Registry)" :
                 root.Source + (root.Code == "READY" ? " (existing Registry)" : " (Registry missing)");
         }
 
@@ -583,7 +664,6 @@ namespace FinanceCoreLauncher
             stopButton.Enabled = !busy && status.CanStop;
             openButton.Enabled = !busy && status.CanOpen;
             refreshButton.Enabled = !busy;
-            credentialButton.Enabled = !busy;
             if (!busy && observedReady && !status.CanOpen)
             {
                 bool backendReady = status.Backend == "Ready (managed)";
@@ -621,47 +701,55 @@ namespace FinanceCoreLauncher
             {
                 var root = Configuration.CheckDataRoot(host.ProcessValue("FINANCE_CORE_DATA_ROOT"),
                     host.UserValue("FINANCE_CORE_DATA_ROOT"), projectRoot);
-                if (root.Code != "READY") { messageStatus.Text = DataRootMessage(root.Code); return; }
+                if (root.Code != "READY" && root.Code != "FIRST_RUN") { messageStatus.Text = DataRootMessage(root.Code); return; }
                 if (!Configuration.CheckProxy(host.ProcessValue("FC_UI_API_TARGET"), host.UserValue("FC_UI_API_TARGET")))
                 {
                     messageStatus.Text = "The configured API target is not the local FC backend.";
                     return;
                 }
-                string processCredential = host.ProcessValue("FINANCE_CORE_ADMIN_TOKEN");
-                string userCredential = host.UserValue("FINANCE_CORE_ADMIN_TOKEN");
-                var credential = Configuration.CheckCredentials(processCredential, userCredential);
-                string selected = temporaryCredential;
+                ReadRegistration();
+                if (credentialUnavailable)
+                {
+                    messageStatus.Text = "Windows could not read the saved sign-in.";
+                    return;
+                }
+                string selected = registeredCredential;
                 CredentialSource selectedSource = CredentialSource.Input;
-                if (String.IsNullOrEmpty(selected) && credential.Code == "NEEDS_SELECTION")
+                if (selected == null)
                 {
-                    CredentialSource source = prompts.ChooseCredentialSource(this);
-                    selectedSource = source;
-                    selected = source == CredentialSource.User ? userCredential :
-                        source == CredentialSource.Process ? processCredential :
-                        source == CredentialSource.Input ? RequestCredential() : null;
+                    string processCredential = host.ProcessValue("FINANCE_CORE_ADMIN_TOKEN");
+                    string userCredential = host.UserValue("FINANCE_CORE_ADMIN_TOKEN");
+                    var available = Configuration.CheckCredentials(processCredential, userCredential);
+                    selectedSource = available.Code == "NEEDS_SELECTION" ? prompts.ChooseCredentialSource(this) :
+                        available.DefaultSource == "User" ? CredentialSource.User :
+                        available.DefaultSource == "Process" ? CredentialSource.Process : CredentialSource.Input;
+                    if (selectedSource == CredentialSource.Cancel) return;
+                    selected = selectedSource == CredentialSource.User ? userCredential :
+                        selectedSource == CredentialSource.Process ? processCredential : prompts.RequestCredential(this);
+                    if (selected == null) return;
                 }
-                else if (String.IsNullOrEmpty(selected) && credential.Code == "INPUT_REQUIRED") selected = RequestCredential();
-                else if (String.IsNullOrEmpty(selected))
-                {
-                    selectedSource = credential.DefaultSource == "User" ? CredentialSource.User : CredentialSource.Process;
-                    selected = selectedSource == CredentialSource.User ? userCredential : processCredential;
-                }
-                if (String.IsNullOrEmpty(selected)) return;
+                if (!IsCredentialValid(selected)) { messageStatus.Text = "Enter a valid administrator token."; return; }
                 var currentRoot = Configuration.CheckDataRoot(host.ProcessValue("FINANCE_CORE_DATA_ROOT"),
                     host.UserValue("FINANCE_CORE_DATA_ROOT"), projectRoot);
-                if (currentRoot.Code != "READY" || !String.Equals(root.Root, currentRoot.Root, StringComparison.OrdinalIgnoreCase) ||
+                if (currentRoot.Code != root.Code || !String.Equals(root.Root, currentRoot.Root, StringComparison.OrdinalIgnoreCase) ||
                     !Configuration.CheckProxy(host.ProcessValue("FC_UI_API_TARGET"), host.UserValue("FC_UI_API_TARGET")) ||
-                    (selectedSource == CredentialSource.User && !String.Equals(userCredential, host.UserValue("FINANCE_CORE_ADMIN_TOKEN"), StringComparison.Ordinal)) ||
-                    (selectedSource == CredentialSource.Process && !String.Equals(processCredential, host.ProcessValue("FINANCE_CORE_ADMIN_TOKEN"), StringComparison.Ordinal)))
+                    (selectedSource == CredentialSource.User && !String.Equals(selected, host.UserValue("FINANCE_CORE_ADMIN_TOKEN"), StringComparison.Ordinal)) ||
+                    (selectedSource == CredentialSource.Process && !String.Equals(selected, host.ProcessValue("FINANCE_CORE_ADMIN_TOKEN"), StringComparison.Ordinal)))
                 {
                     messageStatus.Text = "Configuration changed. Review it before starting.";
                     return;
                 }
-                LaunchSpecification specification = CreateSpecification(root.Root, selected);
+                LaunchSpecification specification = CreateSpecification(root, selected);
                 if (specification == null)
                 {
                     messageStatus.Text = "Required FC dependencies are not available.";
                     return;
+                }
+                if (registeredCredential == null)
+                {
+                    try { host.RegisterCredential(selected); }
+                    catch (Exception) { messageStatus.Text = "Windows could not save the sign-in. Try registering again."; return; }
+                    registeredCredential = selected;
                 }
                 busy = true;
                 stateGeneration++;
@@ -672,12 +760,7 @@ namespace FinanceCoreLauncher
                 string result = await Task.Run(() => controller.Start(specification, 20000));
                 if (result == "READY")
                 {
-                    messageStatus.Text = "Services are ready.";
-                    if (controller.Status().CanOpen)
-                    {
-                        try { host.OpenUrl("http://127.0.0.1:" + specification.FrontendPort + "/"); }
-                        catch (Exception) { messageStatus.Text = "Services are ready, but the browser could not be opened."; }
-                    }
+                    await OpenBrowser();
                 }
                 else if (result == "PORT_IN_USE")
                     messageStatus.Text = PortConflictMessage();
@@ -687,37 +770,46 @@ namespace FinanceCoreLauncher
             finally { busy = false; RefreshView(); }
         }
 
-        private void CredentialClicked(object sender, EventArgs e)
+        private void ReadRegistration()
         {
-            if (busy) return;
-            if (!String.IsNullOrEmpty(RequestCredential()))
-                messageStatus.Text = "Temporary credential set for the next start.";
-            RefreshView();
-        }
-
-        private void OpenClicked(object sender, EventArgs e)
-        {
-            if (busy) return;
             try
             {
-                if (!controller.Status().CanOpen)
-                {
-                    messageStatus.Text = "The managed services are not ready.";
-                    RefreshView();
-                    return;
-                }
-                int port = template == null ? 5174 : template.FrontendPort;
-                host.OpenUrl("http://127.0.0.1:" + port + "/");
+                registeredCredential = host.ReadRegisteredCredential();
+                credentialUnavailable = registeredCredential != null && !IsCredentialValid(registeredCredential);
             }
-            catch (Exception) { messageStatus.Text = "The browser could not be opened."; }
+            catch (Exception) { registeredCredential = null; credentialUnavailable = true; }
         }
 
-        private string RequestCredential()
+        private static bool IsCredentialValid(string value)
         {
-            CredentialInput input = prompts.RequestCredential(this);
-            if (input == null || String.IsNullOrEmpty(input.Value)) return null;
-            temporaryCredential = input.Value;
-            return input.Value;
+            return !String.IsNullOrWhiteSpace(value) && value.IndexOf('\0') < 0;
+        }
+
+        private async void OpenClicked(object sender, EventArgs e)
+        {
+            if (busy) return;
+            busy = true;
+            stateGeneration++;
+            ApplyStatus(controller.Status());
+            try { await OpenBrowser(); }
+            finally { busy = false; RefreshView(); }
+        }
+
+        private async Task OpenBrowser()
+        {
+            string url;
+            try
+            {
+                url = await Task.Run(() => controller.BrowserUrl());
+            }
+            catch (Exception)
+            {
+                messageStatus.Text = "Browser sign-in could not start. Try Open Finance Core again.";
+                return;
+            }
+            if (url == null) { messageStatus.Text = "Both services must be ready before opening Finance Core."; return; }
+            try { host.OpenUrl(url); messageStatus.Text = "Finance Core opened in your browser."; }
+            catch (Exception) { messageStatus.Text = "The browser could not be opened. Try Open Finance Core again."; }
         }
 
         private string PortConflictMessage()
@@ -734,7 +826,7 @@ namespace FinanceCoreLauncher
             return "A required port is in use by another service. Stop it before starting Finance Core here.";
         }
 
-        private LaunchSpecification CreateSpecification(string dataRoot, string credential)
+        private LaunchSpecification CreateSpecification(DataRootResult root, string credential)
         {
             var source = template;
             if (source == null)
@@ -746,7 +838,7 @@ namespace FinanceCoreLauncher
                 source = new LaunchSpecification
                 {
                     BackendExecutable = python,
-                    BackendArguments = new[] { "-B", "-m", "uvicorn", "finance_core.main:app", "--host", "127.0.0.1", "--port", "8788" },
+                    BackendArguments = new[] { "-B", "-m", "uvicorn", "finance_core.main:app", "--host", "127.0.0.1", "--port", "8788", "--no-proxy-headers" },
                     BackendPort = 8788,
                     FrontendExecutable = node,
                     FrontendArguments = new[] { vite, "--host", "127.0.0.1", "--port", "5174", "--strictPort" },
@@ -759,11 +851,12 @@ namespace FinanceCoreLauncher
             return new LaunchSpecification
             {
                 ProjectRoot = projectRoot,
-                DataRoot = dataRoot,
+                DataRoot = root.Root,
+                InitializeRegistry = root.Code == "FIRST_RUN",
                 BackendExecutable = source.BackendExecutable,
                 BackendArguments = source.BackendArguments,
                 BackendPort = source.BackendPort,
-                BackendEnvironment = Configuration.ChildEnvironment(parent, true, credential, dataRoot),
+                BackendEnvironment = Configuration.ChildEnvironment(parent, true, credential, root.Root),
                 FrontendExecutable = source.FrontendExecutable,
                 FrontendArguments = source.FrontendArguments,
                 FrontendPort = source.FrontendPort,

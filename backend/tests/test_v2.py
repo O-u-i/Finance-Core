@@ -93,7 +93,7 @@ def test_health_and_decimal_aggregate_lifecycle(tmp_path: Path):
     with client(tmp_path) as api:
         health = api.get("/api/v2/health").json()
         assert health["apiVersion"] == "3.11.0"
-        assert health["ledgerSchemaVersion"] == 3
+        assert health["ledgerSchemaVersion"] == 4
         seed(api)
         payload = opening_draft()
         assert api.post("/api/v2/journal-entry-drafts", json=payload).status_code == 201

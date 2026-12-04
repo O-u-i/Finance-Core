@@ -3,38 +3,13 @@ from collections import defaultdict
 from datetime import date
 from decimal import Decimal
 
-from finance_core.ledger import decimal_add, decimal_mul, decimal_sub, decimal_sum, quantize, quantize_ratio
+from finance_core.balance_movement import sample_statistics
+from finance_core.ledger import decimal_add, decimal_mul, decimal_sub, decimal_sum, quantize
 from finance_core.models_v2 import canonical_decimal
-from finance_core.monthly_plans import monthly_plan_report
+from finance_core.monthly_plans import monthly_plan_report, months_between
 from finance_core.personal_finance import active_in, effective_date, ledger_at, month_end
 from finance_core.recorded_balances import balance_order
 from finance_core.overview_history import account_history
-
-
-def sample_statistics(values: list[Decimal]) -> dict:
-    """Round exact rational results with guard places beyond the input precision."""
-    count = len(values)
-    if not count:
-        return {'count': 0, 'sum': None, 'mean': None, 'sampleVariance': None}
-    total = decimal_sum(values)
-    input_scale = max(0, *(-value.as_tuple().exponent for value in values))
-    mean = quantize_ratio(total, Decimal(count), input_scale + 8)
-    variance = None
-    if count > 1:
-        squares = decimal_sum(decimal_mul(value, value) for value in values)
-        numerator = decimal_sub(decimal_mul(Decimal(count), squares), decimal_mul(total, total))
-        variance = canonical_decimal(quantize_ratio(numerator, Decimal(count * (count - 1)), 2 * input_scale + 8))
-    return {'count': count, 'sum': canonical_decimal(total), 'mean': canonical_decimal(mean), 'sampleVariance': variance}
-
-
-def _months(start: date, end: date):
-    ordinal = start.year * 12 + start.month - 1
-    last = end.year * 12 + end.month - 1
-    if last - ordinal > 1199:
-        raise ValueError('The selected period may span at most 100 years.')
-    while ordinal <= last:
-        yield f'{ordinal // 12:04d}-{ordinal % 12 + 1:02d}'
-        ordinal += 1
 
 
 def sum_titles(names) -> str:
@@ -92,7 +67,7 @@ def total_assets(currency: str, balance: dict, assets: list, state: dict, end: d
 def overview(start: date, end: date, state: dict, balances: list[dict], plans: list) -> dict:
     if start > end:
         raise ValueError('Start date must not be after end date.')
-    months = list(_months(start, end))
+    months = list(months_between(start, end))
     plan_names = {item.id: item.name for item in plans}
     start_text, end_text = start.isoformat(), end.isoformat()
     currencies = {item['code'] for item in state['commodities'] if item['kind'] == 'currency'}

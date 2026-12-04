@@ -28,7 +28,7 @@ def item_key(kind, identity):
 
 
 def catalog(connection, grant):
-    if schema_version(connection) != 3:
+    if schema_version(connection) < 3:
         raise ValueError('Financial read setup requires ledger schema 3; no automatic migration is performed.')
     snapshot = PersonalFinanceSnapshot(connection)
     items = [{'id': item_key('account', account['id']), 'label': account['name'],

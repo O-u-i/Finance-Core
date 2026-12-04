@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { id } from '../api.js';
 import { shanghaiDate } from '../navigation.js';
 import { Button, Empty, Field, Panel, Select, Table, Tabs } from '../components.jsx';
-import { BalanceForm } from './RecordedBalances.jsx';
+import { OpeningLivingBalanceForm } from './RecordedBalances.jsx';
 import SnapshotHistory from '../SnapshotHistory.jsx';
 
 const accountOptions = accounts => accounts.map(item => ({ value: item.id, label: `${item.code} · ${item.name}` }));
@@ -99,7 +99,7 @@ export default function OpeningBalances({ fc }) {
   return <div className="opening-balances"><Tabs items={[[ 'investment','Investment'],['living','Living']]} value={segment} onChange={value => { if (fc.canLeave()) { fc.discardChanges(); setSegment(value); } }}/>
     {segment === 'investment' ? <InvestmentOpening fc={fc}/> : <>
       <Panel title="Living opening balance" description="Record the first observed balance on its actual date. If dated records already exist, this baseline must precede them; later records belong in Accounts & balances. No Journal or period flow is generated.">
-        {accounts.length ? <BalanceForm fc={fc} accounts={accounts} opening/> : <Empty>Register a Living account and beneficiary in Master data first.</Empty>}
+        {accounts.length ? <OpeningLivingBalanceForm fc={fc} accounts={accounts}/> : <Empty>Register a Living account and beneficiary in Master data first.</Empty>}
       </Panel><Panel title="Retained dated balances"><SnapshotHistory dated records={fc.data.balanceRecords || []} accounts={accounts}/></Panel>
     </>}
   </div>;

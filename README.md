@@ -1,4 +1,4 @@
-# Finance Core 3.10.2
+# Finance Core 3.11.0
 
 A local-first finance workbench for Investment and Living records. FC owns financial rules, exact calculations and each Vault's SQLite; it runs without FRAG, model providers or external financial services.
 
@@ -38,41 +38,52 @@ git clone https://github.com/O-u-i/Finance-Core.git
 Set-Location Finance-Core
 npm.cmd ci
 uv sync --project backend --locked --cache-dir .tmp/uv-cache
-
-$env:FINANCE_CORE_ADMIN_TOKEN = "<long-random-secret-from-your-password-manager>"
-npm.cmd run dev
 ```
-
-1. Open **http://127.0.0.1:5174** and sign in with that admin token.
-2. Start with a new empty **Sandbox** Vault for synthetic examples; use a separate **Personal** Vault when ready for real records.
-3. Complete **Master data** and **Settings** before entering records. Journal imports create drafts; posting requires separate confirmation.
-
-The API listens at `127.0.0.1:8788`; OpenAPI is at `http://127.0.0.1:8788/docs`. `npm.cmd run dev:api` starts only the API. Both development servers bind to loopback. Do not expose them through port forwarding, a public proxy or `--host 0.0.0.0`.
-
-Keep the same secret in your password manager and set it in the launch shell. The example is a placeholder, not a usable secret; `.env.example` lists supported variables and is **not loaded automatically**. Optional `FINANCE_CORE_DATA_ROOT` selects the storage root; the default is ignored `.local-data/v3`. Startup does not attach an external Vault or import personal files. [Environment details](docs/md/01-fc-v3-api-env-loading.md).
 
 ### Windows launcher
 
-After completing first use and creating the Registry, run this once from the
-repository root to create a **Finance Core Launcher** desktop shortcut:
+Run this once from the repository root to create a **Finance Core Launcher**
+desktop shortcut. The installer preserves existing shortcuts.
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\install-launcher-shortcut.ps1
 ```
 
-The launcher uses the existing backend environment and frontend dependencies.
-It checks the configured data root and requires an existing Registry; it does
-not create or switch a Vault. An unset data root uses `.local-data/v3`.
-Resolve conflicting environment settings before starting. Existing credentials
-are used when unambiguous; an entered token is temporary and is passed only to
-the backend process. Browser sign-in remains separate.
+1. Open the shortcut and choose **Start**. On first use, register this Windows
+   user with a long random admin token from your password manager. The launcher
+   reuses an existing unambiguous `FINANCE_CORE_ADMIN_TOKEN` when available.
+2. Finance Core saves the token under this Windows profile with Windows data
+   protection. **Start** and **Open Finance Core** sign your browser in
+   automatically. Use the launcher to sign in again after a browser session
+   expires or after signing out.
+3. For a new installation, the launcher initializes an empty default Registry
+   at `.local-data/v3`. A custom data root must contain an existing Registry.
+   Resolve conflicting data-root settings before starting.
 
-**Start** waits for both managed services before opening the browser. An occupied
-port blocks startup instead of adopting or stopping another process. **Stop** or
-closing the launcher asks for confirmation and stops its managed services;
-finish active saves first. If normal shutdown times out, force stop requires a
-second confirmation. The shortcut installer does not overwrite an existing
-shortcut.
+**Start** waits for both managed services. An occupied port blocks startup.
+**Stop** or closing the launcher asks for confirmation before stopping its
+services. Finish active saves first. Force stop requires a second confirmation.
+
+### Terminal launch
+
+Set a long random admin token in the launch shell, then open
+**http://127.0.0.1:5174** and sign in with that token.
+
+```powershell
+$env:FINANCE_CORE_ADMIN_TOKEN = "<long-random-secret-from-your-password-manager>"
+npm.cmd run dev
+```
+
+The API listens at `127.0.0.1:8788` and OpenAPI is at `http://127.0.0.1:8788/docs`.
+`npm.cmd run dev:api` starts only the API. Keep the development servers on
+loopback. `.env.example` lists supported variables for manual configuration.
+Optional `FINANCE_CORE_DATA_ROOT` selects the storage root.
+[Environment details](docs/md/01-fc-v3-api-env-loading.md).
+
+Start with a new empty **Sandbox** Vault for synthetic examples and a separate
+**Personal** Vault for real records. Complete **Master data** and **Settings**
+before entering records. Journal imports create drafts. Posting requires
+separate confirmation.
 
 ## Usage
 
@@ -87,58 +98,47 @@ complete. Keep the new Sandbox selected and define its commodities/accounts in
 **Master data**, then try either workflow:
 
 - **Investment → Journal:** create a synthetic draft, validate/review it and post explicitly; inspect **Cash flow** or **Statements**.
-- **Living → Accounts & balances:** choose **Record a balance**, confirm its actual date and inspect **Latest balances**. This does not create a Journal entry.
+- In **Living → Accounts & balances**, select **Record a balance**. Set one date, open the arrow beside each amount, and enter each new balance and its source. Select **Validate**, review any unplanned transactions, and select **Confirm record** when validation passes. Compare published records in **Monthly review**.
 
 Journal imports remain drafts until separately posted; forecasts do not post transactions.
 
 ### Overview
 
-Choose a year, a month, or an inclusive date range. Currency offers each recorded
-currency and **All**; All displays every currency separately without FX conversion
-or mixed-currency totals, including when three or more currencies are present.
-Five readouts distinguish Living balance, Living assets, Living liabilities,
-Investment cash and planned net. Hover a readout to inspect its formula using
-account, asset and plan titles rather than amounts. Living is green; Investment
-is blue. Each currency has account-history lines, account-share bars, scheduled
-cash flow and recorded-amount charts. The line chart has its own account selector
-(one to five lines, including totals), date hover and arrow-key inspection.
-Switch recorded amounts between mean, sum and sample variance. Full timestamps, coverage,
-statistics and unavailable performance inputs are under **Data & calculations**;
-month-end reconciliation remains separately expandable.
+Choose **Record** to compare the latest complete Living records and most recent
+posted Investment cash entries. Choose **Period** to set a year, month or
+inclusive date range. Investment cash uses daily net movements in Period mode.
+Each currency has its own balances, plan, account history, shares and statistics.
+The account-history selector supports up to five lines with keyboard inspection.
 
-The selected period controls scheduled plan occurrences, individual
-balance observations and posted entry amounts. Living account subtotals add each
-account's latest recorded observation no later than the period's end; dates can
-differ, and these are not necessarily current balances. Investment ledger cash
-is measured through the period's end. Living Δ is the sum of the latest balance
-of every included account minus the sum of each account's preceding observation,
-using the same account set. It is neither period income nor the last chart step;
-missing or unconfirmed current/prior observations leave Δ unavailable. Investment
-Δ is the latest posted cash movement. Unsettled ended accounts remain visible as
-coverage gaps. Living assets include Living balance plus owned non-financial
-valuations, multiplied by ownership share and rounded to currency scale. Linked
-accounts are excluded from balance to prevent double counting. Monthly valuations
-are eligible only at month end; their months and missing coverage are disclosed.
-Purchase cost is never a missing valuation fallback. A configured reporting party
-limits Living ownership; unknown ownership is not silently confirmed.
+In **Investment** or **Living**, select the up chevron at the bottom right to
+return to the header without leaving the current page. Select **Overview** there
+to switch views.
 
-History uses the current account set, last-observed Living balances carried
-forward with missing/unconfirmed gaps, and posted Investment cash. Account-share
-bars require a complete positive group total with nonnegative parts; they never
-divide mixed currencies or incomplete subtotals. Living assets and liabilities
-are not added together, and Investment cash is not portfolio market value.
-The owner-only response adds `living.balance`, `living.totalAssets`, `formulas`
-and `history`; the existing `living.assets` account-only field is retained for
-compatibility. This does not change the official reader's scope or byte pin.
+Living assets include owned non-financial valuations where confirmed. Separate
+currency totals, actual observation dates, estimated period boundaries, sample
+variance and missing inputs are visible in **Data & calculations**. Sharpe and
+Treynor require return, risk-free rate and benchmark observations.
 
-The statistics describe the recorded amounts shown by their labels, not a
-return series. They use Decimal arithmetic and round the mean and sample
-variance with eight guard places beyond their input precision; sample variance
-requires two observations.
-Plan totals use the currently saved schedules, not historical plan versions.
-Sharpe and Treynor remain unavailable without suitable return, risk-free rate
-and benchmark observations. The largest entry is selected within one currency;
-a posted entry amount is its total debit valuation, not profit or loss.
+### Living and Investment reviews
+
+**Living → Cash-flow plans** shows the current version and **View version
+history**. Each Vault starts at v1. Edits and restores append a version.
+Restoring v2 while v4 is current saves the v2 contents as v5. Plan versions
+become effective on the next Shanghai calendar day.
+
+**Living → Monthly review** compares observed net asset changes, volatility and
+cash-flow plans in **Record** and **Period** views. Set both warning percentages
+in **Warning thresholds**. A cash difference above the threshold opens the
+unplanned transaction dialog during balance validation. Use **Review cash
+transactions** in Monthly review to reconcile full statements.
+
+**Investment → Monthly review** reports the Investment ledger and ownership.
+**Review data checks** links to the agreed interest draft workflow and the
+relevant ownership agreements.
+**Consolidated month close** retains the whole-Vault confirmation workflow,
+including its separate month-end inputs.
+
+[Calculation, data and upgrade design](docs/md/13-living-records-and-plan-history.md)
 
 ## Private access from another PC
 
@@ -194,7 +194,7 @@ unrelated Serve mappings.
 
 ## Update
 
-1. Save a full Vault backup **outside Git**, then stop FC. Use format 4 when debt arrangements exist.
+1. In **Settings → Export & backup**, prepare and download the Vault backup. Verify it in your browser's Downloads and keep it **outside Git**, then stop FC. Schema 4 full backups use format 5.
 2. Review your local changes, then fetch and switch to the intended reviewed revision. Never overwrite local work blindly.
 3. Refresh dependencies and restart with the same data root and secret:
 
@@ -205,7 +205,32 @@ npm.cmd run check:versions
 npm.cmd run dev
 ```
 
-Opening a Vault does not authorize a schema migration. Do not run an older writer against an extended Vault without a full compatible backup and a reviewed rollback path. FC supports one writer process per configured data root.
+Existing schema 2 and 3 Vaults keep their schema when opened. FC supports one
+writer process per configured data root.
+
+### Create a schema 4 Vault copy
+
+If Overview shows that you are viewing an older Vault, create a separate schema 4
+copy to use complete balance comparisons:
+
+1. Select the original under **Workspace**. In **Settings → Export & backup**,
+   prepare and download a separate Vault backup and keep it outside Git.
+2. Select **Create schema 4 copy** in the Overview notice or in **Settings →
+   Export & backup**. Give the copy a distinct name, then select **Create and
+   restore copy**.
+3. After **Restored and validated** appears, select **Open upgraded Vault**.
+   Confirm **Selected Vault ledger schema** is **4** in **Settings → About
+   Finance Core**. Check the accounts, plans and historical records before
+   entering new records.
+
+Copying leaves the source unchanged and does not save a backup file or copy
+Workspace access grants. To return to the old Vault, select it under **Workspace**;
+records added to the copy are not copied back. In **Settings → Workspaces**,
+**Archive** makes an unused Vault read-only without moving or deleting its files.
+Find archived Vaults under **Archived & quarantined**. Use **Open read-only**
+to view one or **Restore** to put it back in the Workspace picker.
+
+[Upgrade and rollback details](docs/md/13-living-records-and-plan-history.md#upgrade-and-rollback)
 
 ## Repository layout
 
@@ -222,7 +247,7 @@ docs/release/          Released OpenAPI contracts and pinned reader archives
 docs/architecture/     Architecture diagram and local viewer
 ```
 
-Ignored `.local-data/`, `.local-acceptance/`, `test/`, `private/` and `.tmp/` are not distributable source. Build output is `dist/v3.10.2/`.
+Ignored `.local-data/`, `.local-acceptance/`, `test/`, `private/` and `.tmp/` are not distributable source. Build output is `dist/v3.11.0/`.
 
 ## Data and access boundaries
 
@@ -237,18 +262,19 @@ Ignored `.local-data/`, `.local-acceptance/`, `test/`, `private/` and `.tmp/` ar
 
 ### API permissions and cleanup
 
-- **Settings → API access** creates general local-client tokens: **Read** grants only `ledger:read`, **Write** only `ledger:write`, and **Both** grants both. For specific financial items or reports, use **Read-only connections**.
-- **Settings → Issued access:** revoke an active token first. Revoked or expired tokens offer **Delete permanently**, requiring the exact token name. This removes its token record/read grant, not audit history.
-- **Settings → Workspaces:** quarantine a Vault first, then choose **Delete permanently** and type its exact name. This owner-only action has **no undo**: it removes one quarantined database and its Vault record, invalidates its workspace undo records, and revokes tokens containing that Vault. Extra files or changed/linked paths block deletion for manual review. Directories, backups, exports and audit history are retained; this is not secure erasure.
+- **Settings → API access → New API token** creates general local-client tokens: **Read** grants only `ledger:read`, **Write** only `ledger:write`, and **Read and write** grants both. For specific financial items or reports, use **Read-only connections**.
+- **Settings → Issued access:** use **Show token** or **Show connection** to view and copy an active credential created in the UI. Earlier hash-only tokens still work but cannot be recovered; create a replacement if needed. A revealed value is not kept in browser storage. Revoked or expired token records can be permanently deleted by confirming their exact name.
+- Keep the server's data root private. The reveal key is stored there separately from SQLite and is not included in Vault backups. If the key is lost, existing credentials still authenticate but cannot be shown again.
+- **Settings → Workspaces → Archived & quarantined:** quarantine a Vault before selecting **Delete permanently**, then confirm its exact name. There is **no undo**. This removes its one recorded database (or only the registry entry if quarantine recorded no files and both locations are clear), invalidates its undo records, and revokes tokens containing that Vault. Extra files or changed/linked paths block deletion. Backups, exports, directories and audit history are kept; this is not secure erasure.
 - If deletion fails or times out, refresh and review before an explicit retry: irreversible deletion may already have started. FC never automatically retries it.
 
 ## Optional FRAG connection
 
-In **Settings → Read-only connections**, choose one Vault and the items you want to share. Copy the access token for a local app such as Portfolio-Lab, or expand **FRAG configuration** to copy the matching VS Code configuration. In VS Code, use **FRAG: Connect Finance Core**, check the connection and explicitly authorize the smaller evidence selection. Keep owner credentials in Finance Core.
+In **Settings → Read-only connections → New connection**, choose one Vault and the items you want to share. Copy the access token for a local app such as Portfolio-Lab, or expand **FRAG configuration** to copy the matching VS Code configuration. You can reopen the details from **Settings → Issued access**. In VS Code, use **FRAG: Connect Finance Core**, check the connection and explicitly authorize the smaller evidence selection. Keep owner credentials in Finance Core.
 
-Compatible versions: **FC product 3.10.2 · API 3.11.0 · reader 1.11.0 · protocol 2 · FRAG 1.14.2**. Earlier byte-pinned reader archives are unchanged. The Overview remains owner-only and is not exposed to FRAG.
+Compatible versions are **FC product 3.11.0 · API 3.11.0 · reader 1.11.0 · protocol 2 · FRAG 1.14.2**. Overview, CF plan history and Living record operations require an FC owner session.
 
-[Reader access and authorization](docs/md/12-financial-reader-access.md) · [Plugin contract](docs/md/02-frag-finance-core-plugin.md) · [OpenAPI](docs/release/finance-core-v3.10.2-openapi.json)
+[Reader access and authorization](docs/md/12-financial-reader-access.md) · [Plugin contract](docs/md/02-frag-finance-core-plugin.md) · [OpenAPI](docs/release/finance-core-v3.11.0-openapi.json)
 
 ## Verify and build
 
@@ -291,4 +317,4 @@ otherwise; preserve all third-party notices.
 
 Original code and documentation use the [MIT License](LICENSE).
 
-Third-party licenses remain separate. React Bits `BranchedMenu` retains [MIT + Commons Clause](public/REACT-BITS-LICENSE.txt), so the complete frontend is **not MIT-only**. Preserve [third-party notices](public/THIRD-PARTY-NOTICES.txt), font OFL notices and the [Archify notice](docs/architecture/finance-core-overview/LICENSE-Archify.txt) with their material. Frontend builds include `LICENSE.txt`; Python distributions include `backend/LICENSE`. Distribute the repository license alongside separately distributed reader archives without changing their pinned bytes.
+Third-party licenses remain separate. React Bits `BranchedMenu` and the Overview `Galaxy` background retain their respective MIT + Commons Clause notices, so the complete frontend is **not MIT-only**. Preserve [third-party notices](public/THIRD-PARTY-NOTICES.txt), font OFL notices and the [Archify notice](docs/architecture/finance-core-overview/LICENSE-Archify.txt) with their material. Frontend builds include `LICENSE.txt`; Python distributions include `backend/LICENSE`. Distribute the repository license alongside separately distributed reader archives without changing their pinned bytes.

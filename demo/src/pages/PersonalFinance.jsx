@@ -15,7 +15,8 @@ export const currentObservation = (fc, kind, subject, month) => {
   return observations.find(item => !item.observedDate && item.kind === kind && item.subjectId === subject && item.month === month && !replaced.has(item.id));
 };
 
-function Coverage({ report, fc }) { return <ReportChecks report={report} accounts={fc?.data.financialAccounts} parties={fc?.data.parties} assets={fc?.data.assets}/>; }
+function Coverage({ report, fc, investment }) { return <ReportChecks report={report} investment={investment} fc={fc}
+  accounts={fc?.data.financialAccounts} parties={fc?.data.parties} assets={fc?.data.assets}/>; }
 
 export function PersonalOverview({ fc }) {
   const [perspective, setPerspective] = useState(['investment','living'].includes(fc.route.tab) ? fc.route.tab : 'consolidated');
@@ -130,11 +131,20 @@ function TransferForm({ fc, currency, month }) {
 
 export function PersonalMonthlyReview({ fc, month = selectedMonth(fc.route) }) {
   const report = fc.data.personalReport;
-  const rows = (report?.currencies || []).map(item => ({currency:item.currency,...item.totals}));
+  const investment = fc.route.segment === 'investment';
+  const summary = investment ? fc.data.investmentSummary : report;
+  const rows = (summary?.currencies || []).map(item => ({currency:item.currency,...item.totals}));
   const latest = (fc.data.closes || []).filter(item => item.month === month).at(-1);
-  return <div className="monthly-review"><Panel className="monthly-review-summary" action={<MonthPicker fc={fc} value={month} label="Review month"/>} title={fc.route.segment === 'investment' ? 'Investment monthly review' : 'Legacy Living month-end review'} description="Balance movement is not income, consumption or savings. Unexplained change remains explicitly unexplained."><p className="review-boundary-copy">Balance change is not income or spending. External completeness remains unknown.</p><Coverage report={report} fc={fc}/><SummaryCards controls={rows.length > 3} label="Monthly review by currency" rows={rows} columns={fc.route.segment === 'investment' ? [[ 'currency','Currency'],['investmentIncome','Ledger income'],['investmentExpenses','Ledger expenses'],['residualEquity','Month-end residual equity'],['ownerInvestmentValue','Owner economic stake']] : [[ 'currency','Currency'],['openingCash','Opening cash'],['closingCash','Closing cash'],['ledgerTransferIncoming','Tagged incoming'],['ledgerTransferOutgoing','Tagged outgoing'],['transferIncomingDifference','Incoming difference'],['transferOutgoingDifference','Outgoing difference'],['unexplainedCashChange','Unexplained cash change']]}/>{fc.route.segment === 'investment' && <Button onClick={() => fc.navigate('legacyreview',month,'investment')}>Read three-month activity report</Button>}</Panel>
-    {fc.route.segment !== 'investment' && <TransferTotals fc={fc} month={month}/>}
-    <Panel className="review-close" title="Immutable month close" description="Confirmation rechecks the exact input revision atomically. Corrections retain the original result and require a reason."><p className="review-boundary-copy">Close only after every required input is reconciled. Earlier confirmed results are retained.</p><form onChangeCapture={event => fc.markDirty(event.currentTarget)} onSubmit={async event => {
+  return <div className="monthly-review"><Panel sectionKey="review" className="monthly-review-summary" action={<MonthPicker fc={fc} value={month} label="Review month"/>} title={investment ? 'Investment monthly review' : 'Legacy Living month-end review'}
+    description={investment ? 'Posted activity, month-end valuation and beneficiary allocations.' : 'Reconcile recorded month-end Living balances and cross-segment transfers.'}>
+    <Coverage report={summary} fc={fc} investment={investment}/>{investment && summary?.coverage.complete && !rows.length ?
+      <Empty>No Investment activity, open exposure or effective agreement for {month}.</Empty> :
+      <SummaryCards controls={rows.length > 3} label="Monthly review by currency" rows={rows} columns={investment ? [[ 'currency','Currency'],['investmentIncome','Ledger income'],['investmentExpenses','Ledger expenses'],['residualEquity','Month-end residual equity'],['ownerInvestmentValue','Owner economic stake']] : [[ 'currency','Currency'],['openingCash','Opening cash'],['closingCash','Closing cash'],['ledgerTransferIncoming','Tagged incoming'],['ledgerTransferOutgoing','Tagged outgoing'],['transferIncomingDifference','Incoming difference'],['transferOutgoingDifference','Outgoing difference'],['unexplainedCashChange','Unexplained cash change']]}/>}
+    {investment && <Button onClick={() => fc.navigate('legacyreview',month,'investment')}>Read three-month activity report</Button>}</Panel>
+    {!investment && <TransferTotals fc={fc} month={month}/>}
+    <Panel sectionKey="close" className="review-close" title="Consolidated month close" description="Confirmation rechecks the inputs for the entire Vault. Corrections preserve earlier results and require a reason.">
+      {investment && <Coverage report={report} fc={fc}/>}
+      <form onChangeCapture={event => fc.markDirty(event.currentTarget)} onSubmit={async event => {
       event.preventDefault(); const form = event.currentTarget;
       const result = await fc.ledger('/monthly-closes',{method:'POST',body:{month,expectedRevision:report.revision,reason:new FormData(form).get('reason'),confirmed:true,...(latest ? {supersedes:latest.id} : {})}},'Month close appended. Earlier results remain immutable.');
       if(result) { fc.clean(form); form.reset(); }

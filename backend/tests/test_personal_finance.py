@@ -203,14 +203,14 @@ def test_unknowns_negative_equity_and_invalid_dates_are_not_zero(tmp_path):
         assert 'INVALID_POSTED_DATE' in {issue['code'] for issue in report['issues']}
 
 
-def test_owner_only_new_contract_and_format_three_roundtrip(tmp_path):
+def test_owner_only_financial_contract_and_full_backup_roundtrip(tmp_path):
     with client(tmp_path) as api:
         seed_personal(api)
         draft(api,'accrue','interest','5',interestAgreementId='fixed',specialPeriodConfirmed=True)
         report, _ = totals(api)
         assert api.post('/api/v2/monthly-closes',json={'month':MONTH,'expectedRevision':report['revision'],'reason':'test','confirmed':True}).status_code == 201
         backup = data(api,'/vault-backup')
-        assert backup['formatVersion']==3 and 'living_account_snapshots' in backup['payload']
+        assert backup['formatVersion']==5 and 'living_account_snapshots' in backup['payload']
         assert not {'sessions','access_tokens','undo_operations_v2'} & set(backup['payload'])
         token = api.post('/api/v3/access-tokens',json={'name':'reader','workspaceIds':[api.prefix.rsplit('/',1)[1]],'scopes':['ledger:read']}).json()['token']
         assert api.get('/api/v2/financial-accounts',headers={'Authorization':'Bearer '+token}).status_code == 403
@@ -246,7 +246,7 @@ def test_schema_two_dry_run_copy_preserves_original_and_refuses_implicit_upgrade
     migrate_copy(source,target,real_data_approved=True,writers_stopped=True)
     assert hashlib.sha256(source.read_bytes()).hexdigest() == source_hash
     connection = connect(target)
-    assert schema_version(connection)==3
+    assert schema_version(connection)==4
     archived = connection.execute('SELECT payload_json FROM legacy_living_archive_v3').fetchone()[0]
     assert json.loads(archived)['balance']==15
     with pytest.raises(sqlite3.IntegrityError):

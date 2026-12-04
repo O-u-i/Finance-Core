@@ -21,7 +21,7 @@ The archive contains exactly those three root files. The manifest pins both code
 
 ## One-flow connection
 
-In **FC Settings → Connect FRAG**, choose one Vault and a range: **All / Living / Investment / Specific accounts or data items**. Create and **Copy FRAG configuration**. API/UI addresses, read token and Workspace ID are assembled automatically; the initial record selection is empty. The secret is shown once in this owner UI and never stored in browser storage.
+In **FC Settings → Read-only connections → New connection**, choose one Vault and a readable range. Create the connection and select **Copy FRAG configuration** under **FRAG configuration**. API/UI addresses, read token and Workspace ID are assembled automatically; the initial record selection is empty. Reopen the details from **Settings → Issued access** while the connection is active. The token is never stored in browser storage.
 
 In VS Code: `Ctrl+Shift+P` → `FRAG: Connect Finance Core`. The matching Host already includes the exact reader and opens its private `fc.env` in Notepad. Paste/save, then **Check connection**, select the smaller FRAG subset and explicitly **Save authorization**. No standalone reader installation or JSON editing. Keep credentials out of chat, Webviews, logs, screenshots and Git. [API/grant contract and rollback](12-financial-reader-access.md).
 

@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 from typing import Any
 
-from finance_core import __version__
+from finance_core import API_VERSION, __version__
 from finance_core.app_v3 import create_app, public_commit
 
 
@@ -26,7 +26,7 @@ def expected_artifacts() -> tuple[bytes, bytes, str]:
     openapi_bytes = canonical_json(schema)
     openapi_sha256 = hashlib.sha256(openapi_bytes).hexdigest()
     manifest = {
-        "apiVersion": "3.11.0",
+        "apiVersion": API_VERSION,
         "buildCommit": public_commit(os.environ.get("FINANCE_CORE_BUILD_COMMIT")),
         "openapiArtifact": OPENAPI_PATH.name,
         "openapiSha256": openapi_sha256,

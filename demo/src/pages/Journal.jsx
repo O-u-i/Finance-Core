@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { id, localDate, validationMatches } from '../api.js';
-import { Button, Dialog, Empty, Field, Help, ListControls, Panel, RecordRow, Status, StepContent, Steps, Table } from '../components.jsx';
+import { Button, Dialog, Empty, Field, Help, ListControls, Panel, RecordRow, Select, Status, StepContent, Steps, Table, options } from '../components.jsx';
 import { orderedRecords } from '../records.js';
 
 const blankPosting = (accounts = [], commodity = 'USD', index = 0) => ({ id: id('posting'), accountId: accounts[index]?.id || accounts[0]?.id || '', side: index ? 'credit' : 'debit', units: '1', commodityCode: commodity, memo: '', cashFlowCategory: 'other', lotAllocations: [] });
@@ -103,7 +103,8 @@ export default function Journal({ fc }) {
               <Field label="Commodity"><select value={item.commodityCode} onChange={(e) => posting(index, 'commodityCode', e.target.value)}>{commodities.map((commodity) => <option key={commodity.code}>{commodity.code}</option>)}</select></Field>
               <Field label="Valuation rate" inputMode="decimal" value={item.valuationRate || ''} placeholder="1 for base commodity" onChange={(e) => posting(index, 'valuationRate', e.target.value || undefined)}/>
               <Field label="Rate type"><select value={item.rateType || ''} onChange={(e) => posting(index, 'rateType', e.target.value || undefined)}><option value="">Automatic</option>{['exchange', 'price', 'cost'].map((value) => <option key={value}>{value}</option>)}</select></Field>
-              <Field label="Cash flow category"><select value={item.cashFlowCategory} onChange={(e) => posting(index, 'cashFlowCategory', e.target.value)}>{['income', 'expense', 'investment', 'financing', 'transfer', 'other'].map((value) => <option key={value}>{value}</option>)}</select></Field>
+              <Select label="Cash flow category" value={item.cashFlowCategory} onChange={value => posting(index, 'cashFlowCategory', value)}
+                options={options(['income', 'expense', 'investment', 'financing', 'transfer', 'other'])}/>
               <Field label="Note" value={item.memo || ''} onChange={(e) => posting(index, 'memo', e.target.value)}/>
               <Field label="Lot action"><select value={item.lotAction || ''} onChange={(e) => update({ ...editor, postings: editor.postings.map((p, i) => i === index ? { ...p, lotAction: e.target.value || undefined, lotId: undefined, lotAllocations: [] } : p) })}><option value="">None</option><option value="acquire">Acquire</option><option value="dispose">Dispose</option></select></Field>
               {item.lotAction === 'acquire' && <Field label="New lot ID" value={item.lotId || ''} required onChange={(e) => posting(index, 'lotId', e.target.value)}/>}

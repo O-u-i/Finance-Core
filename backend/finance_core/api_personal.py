@@ -10,6 +10,7 @@ from finance_core.api_v2 import repo, translate
 from finance_core.api_v3 import require_admin, workspace_context
 from finance_core.contracts_v3 import SESSION_SECURITY, STANDARD_ERROR_RESPONSES, LedgerResponse
 from finance_core.contracts_v3 import DraftRecord, JournalEntry, MonthlyActivityReview, OpeningCashFlow, OpeningRecords, MonthlyPlanReport
+from finance_core.ledger_backup import unwrap_backup
 from finance_core.monthly_plans import monthly_plan_report
 from finance_core.opening_balances import OpeningBalanceRequest, OpeningBalancePostRequest
 from finance_core.opening_balance_operations import OpeningBalanceOperations
@@ -256,13 +257,16 @@ def create_personal_router() -> APIRouter:
     @router.get('/vault-backup', response_model=LedgerResponse, openapi_extra=extra)
     def backup(request: Request):
         service(request)
-        return {'workspaceId': request.state.workspace_id, 'data': repo(request).create_backup(format_version=3)}
+        try:
+            return {'workspaceId': request.state.workspace_id, 'data': repo(request).create_backup(format_version=3)}
+        except Exception as error:
+            raise translate(error) from error
 
     @router.post('/vault-backup/restore', response_model=LedgerResponse, status_code=201, openapi_extra=extra)
     def restore(request: Request, payload: dict = Body(...)):
         service(request)
         try:
-            return {'workspaceId': request.state.workspace_id, 'restored': repo(request).restore_backup(payload)}
+            return {'workspaceId': request.state.workspace_id, 'restored': repo(request).restore_backup(unwrap_backup(payload))}
         except Exception as error:
             raise translate(error) from error
 
