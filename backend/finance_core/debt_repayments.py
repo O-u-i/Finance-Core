@@ -35,7 +35,7 @@ def records(connection):
 
 
 def balance_snapshot(connection, as_of):
-    if schema_version(connection) != 3:
+    if schema_version(connection) < 3:
         raise SchemaMigrationRequired('Schema 3 is required for debt balance review.')
     valid_observed_date(as_of)
     if as_of > datetime.now(timezone(timedelta(hours=8))).date().isoformat():
@@ -107,7 +107,7 @@ class DebtRepayments:
         self.connection = ledger.connection
 
     def list(self):
-        if schema_version(self.connection) != 3:
+        if schema_version(self.connection) < 3:
             raise SchemaMigrationRequired('Schema 3 is required for debt arrangements.')
         return records(self.connection)
 

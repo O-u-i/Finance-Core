@@ -168,6 +168,10 @@ class CurrentAccessTokenResponse(ContractModel):
     data: CurrentAccessToken
 
 
+class AccessTokenRevealResponse(ContractModel):
+    token: str
+
+
 class Workspace(ContractModel):
     id: str
     slug: str

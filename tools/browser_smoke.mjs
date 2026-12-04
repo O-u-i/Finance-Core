@@ -165,9 +165,9 @@ try {
   await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
   assert.equal(await evaluate("document.activeElement !== document.body"), true); checks.push('keyboard focus and reduced-motion path');
   // The backup is exported through the UI's same-origin, scoped API and restored through its file control.
-  const backup = await evaluate(`(async()=>{const wid=document.querySelector('.select-native').value;const response=await fetch('/api/v3/workspaces/'+wid+'/backup');if(!response.ok)throw new Error('Backup export failed');return response.json();})()`);
+  const backup = await evaluate(`(async()=>{const wid=document.querySelector('.select-native').value;const response=await fetch('/api/v3/workspaces/'+wid+'/backup');if(!response.ok)throw new Error('Backup export failed');return response.text();})()`);
   const backupFile = resolve(root, 'synthetic-backup.json');
-  writeFileSync(backupFile, JSON.stringify(backup));
+  writeFileSync(backupFile, backup);
   const restoredName = 'Browser Restore ' + Date.now();
   await fill('input[name=displayName]', restoredName); await fill('select[name=kind]', 'sandbox'); await click('Create workspace');
   await wait("document.body.textContent.includes('Workspace created.') && !document.querySelector('.loading-line')");
@@ -178,7 +178,7 @@ try {
   const dom = await send('DOM.getDocument');
   const fileNode = await send('DOM.querySelector', { nodeId: dom.root.nodeId, selector: 'input[type=file]' });
   await send('DOM.setFileInputFiles', { nodeId: fileNode.nodeId, files: [backupFile] });
-  await wait("document.body.textContent.includes('Selected: synthetic-backup.json')");
+  await wait("document.body.textContent.includes('Backup format 2 · Source ledger schema 2')");
   await click('Validate and restore', true);
   await wait("document.body.textContent.includes('Backup validated and restored.') && !document.querySelector('.loading-line')");
   await route('Overview');

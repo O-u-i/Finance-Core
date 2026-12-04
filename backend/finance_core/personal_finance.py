@@ -70,7 +70,7 @@ def allocate_distribution(amount: Decimal, shares: list[dict], scale: int) -> li
     return [(item['partyId'], Decimal((0, tuple(map(int,str(value))), -scale))) for item, value in zip(shares,allocated)]
 
 
-def ledger_at(state: dict, as_of: date) -> tuple[dict, list[dict]]:
+def ledger_at(state: dict, as_of: date, *, legacy_cash_roles: bool = False) -> tuple[dict, list[dict]]:
     """Replay original posting units and immutable lot movements, not current lots."""
     issues = []
     accounts = {item['id']: item for item in state['accounts']}
@@ -105,7 +105,8 @@ def ledger_at(state: dict, as_of: date) -> tuple[dict, list[dict]]:
         day = all_dates[posting['entry_id']]
         if day.strftime('%Y-%m') == as_of.strftime('%Y-%m'):
             monthly[key] = decimal_add(monthly[key], signed)
-        if account['type'] == 'asset' and account['subtype'] == 'cash':
+        subtype = account['subtype'] if legacy_cash_roles else account['subtype'].strip().casefold()
+        if account['type'] == 'asset' and subtype == 'cash':
             cash_by_entry[posting['entry_id']][posting['commodity_code']] = decimal_add(cash_by_entry[posting['entry_id']][posting['commodity_code']], signed)
     lots = {item['id']: item for item in state['lots']}
     replay = defaultdict(lambda: {'units': Decimal(0), 'cost': Decimal(0)})
@@ -159,26 +160,41 @@ def ledger_at(state: dict, as_of: date) -> tuple[dict, list[dict]]:
             'entries': entries, 'dates': all_dates, 'lotBalances': replay}, issues
 
 
-def calculate_report(month: str, state: dict, revision: str) -> dict:
+def investment_review_currencies(month: str, state: dict, ledger: dict) -> set[str]:
+    accounts = {item['id'] for item in state['accounts'] if item['type'] in {'asset', 'liability', 'equity'}}
+    month_entries = {entry_id for entry_id in ledger['entries'] if ledger['dates'][entry_id].strftime('%Y-%m') == month}
+    used = {item['commodity_code'] for item in state['postings'] if item['entry_id'] in month_entries}
+    used.update(code for (account, code), value in ledger['balances'].items() if account in accounts and value)
+    used.update(lot['cost_commodity_code'] for lot in state['lots'] if ledger['lotBalances'][lot['id']]['units'])
+    used.update(item['currency'] for item in state['arrangements'] if arrangement_for(state['arrangements'], item['currency'], month))
+    return used
+
+
+def calculate_report(month: str, state: dict, revision: str, *, investment_only: bool = False,
+                     legacy_cash_roles: bool = False) -> dict:
     end = month_end(month)
-    ledger, issues = ledger_at(state, end)
-    prior = previous_month(month)
+    ledger, issues = ledger_at(state, end, legacy_cash_roles=legacy_cash_roles)
+    prior = None if investment_only else previous_month(month)
     observations = latest_observations(state['observations'])
     owner = (state.get('settings') or {}).get('reportingPartyId')
     settings = state.get('settings') or {}
-    if not settings.get('baselineConfirmed') or month < settings.get('cutoverMonth', '9999-12'):
+    if not investment_only and (not settings.get('baselineConfirmed') or month < settings.get('cutoverMonth', '9999-12')):
         issues.append({'code': 'OPENING_BASELINE_UNCONFIRMED', 'subjectId': 'personal', 'message': 'Confirm a cutover month and opening financial/ownership baseline.'})
     active_assets = [item for item in state['assets'] if effective_date(item['purchasedDate']) <= end
                      and (not item.get('disposedMonth') or item['disposedMonth'] >= month)]
     linked = {item['linkedAccountId'] for item in active_assets if item.get('linkedAccountId')}
     currencies = {item['code'] for item in state['commodities'] if item['kind'] == 'currency'}
+    if investment_only:
+        currencies &= investment_review_currencies(month, state, ledger)
     totals = {code: defaultdict(Decimal) for code in currencies}
+    posted_accounts = {account for (account, _), amount in ledger['balances'].items() if amount}
+    posted_accounts.update(account for account, _ in ledger['monthly'])
 
-    def problem(code, subject, message):
-        issues.append({'code': code, 'subjectId': subject, 'message': message})
+    def problem(code, subject, message, **context):
+        issues.append({'code': code, 'subjectId': subject, 'message': message, **context})
 
     for account in state['accounts']:
-        if not account.get('classificationConfirmed'):
+        if not account.get('classificationConfirmed') and (not investment_only or account['id'] in posted_accounts):
             problem('ACCOUNT_CLASSIFICATION_PENDING', account['id'], 'Confirm the migrated account classification without rewriting history.')
         if account['segment'] == 'living':
             if account.get('endMonth') and account['endMonth'] < month and account.get('ownerPartyId') == owner and account['id'] not in linked:
@@ -210,7 +226,7 @@ def calculate_report(month: str, state: dict, revision: str) -> dict:
             for code in account['allowedCommodityCodes']:
                 balance = ledger['balances'].get((account['id'], code), Decimal(0))
                 if code not in totals:
-                    if balance and next(item for item in state['commodities'] if item['code'] == code)['kind'] != 'security':
+                    if balance and next(item for item in state['commodities'] if item['code'] == code)['kind'] not in {'security', 'currency'}:
                         problem('UNVALUED_COMMODITY', account['id'], 'A non-currency asset has no supported market valuation.')
                     continue
                 key = {'asset': 'investmentAssets', 'liability': 'investmentLiabilities'}.get(account['type'])
@@ -237,7 +253,8 @@ def calculate_report(month: str, state: dict, revision: str) -> dict:
         residual = decimal_sub(result['investmentAssets'], result['investmentLiabilities'])
         result['residualEquity'] = residual
         arrangement = arrangement_for(state['arrangements'], code, month)
-        relevant = any(item['segment'] == 'investment' and code in item['allowedCommodityCodes'] for item in state['accounts']) or result['investmentAssets'] != 0
+        relevant = (investment_only or any(item['segment'] == 'investment' and code in item['allowedCommodityCodes']
+                                          for item in state['accounts']) or result['investmentAssets'] != 0)
         if relevant and arrangement is None:
             problem('OWNERSHIP_UNCLASSIFIED', code, 'An effective beneficiary agreement is required for the investment pool.')
         ownerships[code] = []
@@ -274,7 +291,10 @@ def calculate_report(month: str, state: dict, revision: str) -> dict:
                     confirmed = [value for value in confirmations if value['specialPeriodConfirmed']]
                     expected = decimal_sum(Decimal(value['amount']) for value in confirmed) if special and confirmed else Decimal(agreement['monthlyAmount'])
                     if Decimal(agreement['monthlyAmount']) and (not tagged or accrued != expected or (special and not confirmed)):
-                        problem('INTEREST_ACCRUAL_REVIEW_REQUIRED', agreement['id'], 'Review the fixed interest draft and explicitly validate/post the agreed monthly accrual; reversed accruals and unconfirmed special periods are not complete.')
+                        context = {'arrangementId': arrangement['id'], 'currency': code, 'specialPeriod': special} if investment_only else {}
+                        message = ('Review the agreed interest for this month, then validate and post the accrual in Journal.'
+                                   if investment_only else 'Review the fixed interest draft and explicitly validate/post the agreed monthly accrual; reversed accruals and unconfirmed special periods are not complete.')
+                        problem('INTEREST_ACCRUAL_REVIEW_REQUIRED', agreement['id'], message, **context)
         expected_in = expected_out = Decimal(0)
         for entry_id, entry in ledger['entries'].items():
             if ledger['dates'][entry_id].strftime('%Y-%m') != month:
@@ -338,3 +358,27 @@ def calculate_report(month: str, state: dict, revision: str) -> dict:
             'revision': revision, 'valuationBasis': 'manual-market-and-ledger-quotes',
             'coverage': {'complete': complete, 'externalCompleteness': 'unknown', 'balanceChangesAreIncomeOrExpenses': False,
                          'currenciesCombined': False, 'historicalOwnershipInferred': False}, 'issues': issues, 'currencies': summaries}
+
+
+def investment_summary(month: str, state: dict) -> dict:
+    accounts = [item for item in state['accounts'] if item['segment'] == 'investment']
+    result = calculate_report(month, {**state, 'accounts': accounts, 'observations': [], 'assets': []}, '',
+                              investment_only=True)
+    settings = state.get('settings') or {}
+    if result['currencies'] and not settings.get('reportingPartyId'):
+        result['issues'].append({'code': 'INVESTMENT_REPORTING_PARTY_REQUIRED', 'subjectId': 'personal',
+                                 'message': 'Choose the reporting party to identify the owner’s Investment stake.'})
+    currencies = []
+    blocked = any(issue['code'] in {'INVALID_POSTED_DATE', 'UNREGISTERED_ACCOUNT', 'POSTING_SOURCE_CONFLICT',
+                                    'ACCOUNT_CLASSIFICATION_PENDING'} for issue in result['issues'])
+    for item in result['currencies']:
+        totals = {key: item['totals'].get(key) for key in ('investmentIncome', 'investmentExpenses', 'investmentAssets',
+                                                         'investmentLiabilities', 'residualEquity', 'ownerInvestmentValue')}
+        if blocked:
+            totals = dict.fromkeys(totals)
+        elif not settings.get('reportingPartyId'):
+            totals['ownerInvestmentValue'] = None
+        currencies.append({**item, 'totals': totals, 'ownerships': [] if blocked else item['ownerships']})
+    return {'calculationVersion': 'investment-summary-v1', 'month': month, 'asOf': result['asOf'],
+            'coverage': {'complete': not result['issues'], 'externalCompleteness': 'unknown'},
+            'issues': result['issues'], 'currencies': currencies}

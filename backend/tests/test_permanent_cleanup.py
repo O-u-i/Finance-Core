@@ -78,6 +78,32 @@ def test_purge_requires_quarantine_exact_name_owner_and_same_origin(api):
     assert api.post('/api/v3/undo', json={'undoToken': undo}).status_code == 200
 
 
+@pytest.mark.parametrize('unrecorded_file', [None, 'source', 'quarantine'])
+def test_purge_proven_fileless_quarantine_only_removes_the_registry_row(api, unrecorded_file):
+    wid = vault(api)
+    store = api.app.state.registry
+    source = store.vaults.path_for(wid)
+    retained = source.parent.parent / 'synthetic-detached.sqlite3'
+    source.replace(retained)
+    quarantined = api.delete(f'/api/v3/workspaces/{wid}').json()
+    assert quarantined['data']['status'] == 'quarantined'
+    undo = quarantined['undo']['undoToken']
+    directory = store.data_root / 'quarantine' / quarantined['undo']['operationId']
+    if unrecorded_file:
+        unexpected = source if unrecorded_file == 'source' else directory / source.name
+        unexpected.write_bytes(b'unrecorded synthetic file')
+        assert purge(api, wid).status_code == 409
+        assert unexpected.is_file() and store.get_workspace(wid)['status'] == 'quarantined'
+    else:
+        assert purge(api, wid, 'Wrong name').status_code == 409
+        result = purge(api, wid)
+        assert result.status_code == 200 and result.json()['data']['fileRemoved'] is False
+        assert directory.is_dir() and not list(directory.iterdir())
+        assert store.get_workspace(wid) is None
+        assert_no_control_undo(api, undo)
+    assert retained.is_file()
+
+
 @pytest.mark.parametrize('change', ['additional-file', 'hardlink', 'missing-file'])
 def test_purge_refuses_unknown_or_shared_files_without_consuming_undo(api, change):
     wid = vault(api)

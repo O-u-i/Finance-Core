@@ -89,6 +89,8 @@ class PersonalFinanceSnapshot:
             ('legacy_living_archive_v3', ('payload_json',)), ('finance_migration_receipts_v3', ('payload_json',)),
             ('arrangement_drafts_v3', ('request_json', 'draft_json')),
             ('debt_repayment_arrangements_v3', ('payload_json',)),
+            ('cf_plan_versions_v4', ('plans_json',)), ('living_records_v4', ('payload_json',)),
+            ('living_record_drafts_v4', ('payload_json',)), ('living_cash_reviews_v4', ('payload_json',)),
         ]:
             if table in tables:
                 for row in rows(self.connection, table):
@@ -132,7 +134,9 @@ class PersonalFinanceSnapshot:
                                ('financial_accounts_v3', ('payload_json',)), ('non_financial_assets_v3', ('payload_json',)),
                                ('investment_arrangements_v3', ('payload_json',)), ('finance_migration_receipts_v3', ('payload_json',)),
                                ('arrangement_drafts_v3', ('request_json', 'draft_json')),
-                               ('debt_repayment_arrangements_v3', ('payload_json',))]:
+                               ('debt_repayment_arrangements_v3', ('payload_json',)),
+                               ('living_records_v4', ('payload_json',)), ('living_record_drafts_v4', ('payload_json',)),
+                               ('living_cash_reviews_v4', ('payload_json',))]:
             if table in tables and any(references(json.loads(row[column])) for row in rows(self.connection, table) for column in columns):
                 return True
         if 'monthly_closes_v3' in tables:
@@ -267,9 +271,9 @@ class PersonalFinanceSnapshot:
         return state
 
 
-    def report(self, month: str, state: dict) -> dict:
+    def report(self, month: str, state: dict, *, legacy_cash_roles: bool = False) -> dict:
         revision = fingerprint(state)
-        result = calculate_report(month, state, revision)
+        result = calculate_report(month, state, revision, legacy_cash_roles=legacy_cash_roles)
         if state['unmappedLegacyLiving']:
             result['issues'].append({'code': 'LEGACY_LIVING_MAPPING_REQUIRED', 'subjectId': 'legacy', 'message': 'Resolve legacy Living ids explicitly; names and timestamps are not migration evidence.'})
             result['coverage']['complete'] = False
@@ -386,10 +390,15 @@ class PersonalFinanceSnapshot:
             previous=closes.get(row['supersedes'])
             if row['revision']!=(previous['revision']+1 if previous else 1) or (previous and previous['month']!=row['month']) or result['month']!=row['month'] or not result['coverage']['complete']:
                 raise ValueError('Restored month close correction identity is inconsistent.')
+            if fingerprint(state)!=row['input_revision']:
+                raise ValueError('Restored close inputs and deterministic result do not agree.')
             try:
-                recomputed=self.report(row['month'],state)
+                expected = canonical(result)
+                # Before normalized cash labels, a close recognized only the exact 'cash' subtype.
+                reproducible = (canonical(self.report(row['month'], state)) == expected
+                                or canonical(self.report(row['month'], state, legacy_cash_roles=True)) == expected)
             except (KeyError,TypeError,ValueError) as error:
                 raise ValueError('Restored close inputs are not reproducible.') from error
-            if fingerprint(state)!=row['input_revision'] or canonical(recomputed) != canonical(result):
+            if not reproducible:
                 raise ValueError('Restored close inputs and deterministic result do not agree.')
 

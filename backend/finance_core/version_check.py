@@ -6,13 +6,19 @@ import tomllib
 from pathlib import Path
 
 from finance_core import API_VERSION, __version__ as EXPECTED
+from finance_core.ledger_backup import BACKUP_FORMATS, FULL_FORMAT_BY_SCHEMA
 from finance_core.release_artifact import check as check_release_artifacts
+from finance_core.schema_migration import CURRENT_SCHEMA
 
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
 def main() -> None:
+    current_format = FULL_FORMAT_BY_SCHEMA.get(CURRENT_SCHEMA)
+    format_spec = BACKUP_FORMATS.get(current_format)
+    if format_spec is None or format_spec[0] != CURRENT_SCHEMA:
+        raise SystemExit(f"Ledger schema {CURRENT_SCHEMA} requires an explicit full-backup format and older-format restore tests.")
     package = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))
     package_lock = json.loads((ROOT / "package-lock.json").read_text(encoding="utf-8"))
     pyproject = tomllib.loads((ROOT / "backend" / "pyproject.toml").read_text(encoding="utf-8"))

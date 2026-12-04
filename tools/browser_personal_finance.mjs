@@ -89,7 +89,7 @@ try {
   assert.equal(await evaluate("document.body.textContent.includes('Imported pending observations')"),true);
   checks.push('manual asset controls, plans not actuals, and Living CSV preview/import stays pending');
   await click('Master data','.configuration-nav');await settled();await click('Ownership & agreements','.subnav');await settled();await capture('ownership-1440');
-  await click('Settings','.configuration-nav');await settled();assert.equal(await evaluate("document.body.textContent.includes('Download unified Vault backup (format 3)')"),true);
+  await click('Settings','.configuration-nav');await settled();assert.equal(await evaluate("document.body.textContent.includes('Prepare full Vault backup')"),true);
   checks.push('generic ownership controls and global complete backup placement');
   await send('Emulation.setDeviceMetricsOverride',{width:1920,height:1080,deviceScaleFactor:1,mobile:false});
   await click('Overview','.configuration-nav');await settled();await capture('overview-1920');
@@ -116,7 +116,7 @@ try {
     await click('Living','.segment-switcher');await settled();
     assert.equal(await evaluate("[...document.querySelectorAll('.pill-nav button span')].map(item=>item.textContent).join('|')"),'Living & plans');
     await click('Settings','.configuration-nav');await settled();
-    assert.equal(await evaluate("document.body.textContent.includes('Download legacy backup (format 2)')"),true);
+    assert.equal(await evaluate("document.body.textContent.includes('Prepare legacy backup (format 2)')"),true);
     await capture('legacy-schema2-1920');
     assert.equal(await evaluate(`(async()=>{const id=document.querySelector('.workspace-tools select').value;return (await (await fetch('/api/v3/workspaces/'+id+'/health')).json()).ledgerSchemaVersion;})()`),2);
     checks.push('schema-2 GUI remains usable with legacy ledger/review/Living/backup and no implicit migration');

@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Iterator
 from uuid import uuid4
 
+from finance_core.access_reveal import recoverable_secret, reveal_key
 from finance_core.database import connect
 from finance_core.ledger_repository import LedgerRepository
 
@@ -132,6 +133,7 @@ class Registry:
         self.data_root = Path(data_root).resolve()
         self.data_root.mkdir(parents=True, exist_ok=True)
         self.path = self.data_root / "registry.sqlite3"
+        self.reveal_key_path = self.data_root / "access-token-reveal.key"
         self.connection = sqlite3.connect(self.path, isolation_level=None, check_same_thread=False)
         self.connection.row_factory = sqlite3.Row
         self.connection.execute("PRAGMA foreign_keys=ON")
@@ -322,7 +324,7 @@ class Registry:
 
     @synchronized
     def purge_workspace(self, workspace_id: str, confirm_name: str, actor: Actor) -> dict[str, Any]:
-        """Irreversible owner operation: exactly one quarantined SQLite file, no tree purge."""
+        """Irreversible owner operation: at most one recorded SQLite file, no tree purge."""
         workspace = self.get_workspace(workspace_id)
         if workspace is None:
             raise LookupError('Workspace was not found.')
@@ -335,15 +337,20 @@ class Registry:
         if row is None or not re.fullmatch(r'[0-9a-f-]{36}', row['operation_id']):
             raise ValueError('Quarantine evidence is unavailable; manual review is required.')
         target = self.data_root / 'quarantine' / row['operation_id'] / 'finance-core.sqlite3'
-        source = self.vaults.path_for(workspace_id)
+        source = self.data_root / 'workspaces' / workspace_id / 'finance-core.sqlite3'
+        if self.vaults.path_for(workspace_id) != source:
+            raise ValueError('Linked workspace paths require manual review.')
         moved = json.loads(row['inverse_json']).get('moved')
-        if moved != [{'source': str(source), 'target': str(target)}]:
+        registry_only = moved == []
+        if not registry_only and moved != [{'source': str(source), 'target': str(target)}]:
             raise ValueError('Only a single quarantined database file can be purged; review remaining files manually.')
-        for path in (target, *target.parents):
+        source_files = tuple(Path(str(source) + suffix) for suffix in ('', '-wal', '-shm'))
+        for path in (target, *target.parents, *source_files, *source.parents):
             if path.is_symlink() or (path.exists() and getattr(path.lstat(), 'st_file_attributes', 0) & 0x400):
-                raise ValueError('Linked quarantine paths require manual review.')
-        if (any(Path(str(source) + suffix).exists() for suffix in ('', '-wal', '-shm'))
-                or not target.parent.is_dir() or any(path != target for path in target.parent.iterdir())):
+                raise ValueError('Linked workspace or quarantine paths require manual review.')
+        if (any(path.exists() for path in source_files) or not target.parent.is_dir()
+                or any(registry_only or path != target for path in target.parent.iterdir())
+                or (registry_only and source.parent.exists() and any(source.parent.iterdir()))):
             raise ValueError('Quarantine files changed or additional files remain; manual review is required.')
         exists = target.exists()
         if exists:
@@ -353,7 +360,7 @@ class Registry:
         authorized = self.connection.execute(
             "SELECT 1 FROM audit_events WHERE workspace_id=? AND request_id=? AND operation='workspace.purge.authorized' LIMIT 1", (workspace_id, row['operation_id']),
         ).fetchone()
-        if not exists and not authorized:
+        if not exists and not (registry_only or authorized):
             raise ValueError('The quarantined database is missing; manual review is required.')
         # Persist irreversible intent BEFORE unlinking. A crash/commit failure cannot
         # revive a now-invalid restore operation; an explicit confirmed retry can finish.
@@ -515,7 +522,7 @@ class Registry:
 
     @synchronized
     def create_session(self, admin_token: str, configured_admin_token: str) -> tuple[str, dict[str, Any]]:
-        if not configured_admin_token or not secrets.compare_digest(admin_token, configured_admin_token):
+        if not configured_admin_token or not secrets.compare_digest(admin_token.encode("utf-8"), configured_admin_token.encode("utf-8")):
             raise PermissionError("Admin token is invalid.")
         secret = secrets.token_urlsafe(32)
         timestamp = now()
@@ -547,7 +554,7 @@ class Registry:
     @synchronized
     def create_access_token(
         self, name: str, workspace_ids: list[str], scopes: list[str], expires_at: str | None,
-        read_grant: dict | None = None,
+        read_grant: dict | None = None, *, remember: bool = False,
     ) -> tuple[dict[str, Any], str]:
         allowed_scopes = {"ledger:read", "ledger:write"}
         if not name.strip() or not workspace_ids or not set(scopes).issubset(allowed_scopes) or not scopes:
@@ -561,8 +568,10 @@ class Registry:
             if len(workspace_ids) != 1 or set(scopes) != {'ledger:read'}:
                 raise ValueError('Financial read grants require one Vault and read-only access.')
         with self.transaction():
+            # Older FC versions reject the restricted prefix instead of ignoring its scope.
             token_id, secret = self.insert_access_token(
                 name, workspace_ids, scopes, expires_at, READ_TOKEN_PREFIX if read_grant is not None else TOKEN_PREFIX,
+                remember=remember,
             )
             if read_grant is not None:
                 # Compatible registry extension only during explicit owner token creation.
@@ -573,10 +582,16 @@ class Registry:
                     (token_id, json.dumps(read_grant, sort_keys=True, separators=(',', ':'))))
         return self.get_access_token(token_id), secret  # type: ignore[return-value]
 
-    def insert_access_token(self, name, workspace_ids, scopes, expires_at, prefix) -> tuple[str, str]:
+    def insert_access_token(self, name, workspace_ids, scopes, expires_at, prefix, *, remember=False) -> tuple[str, str]:
         """Insert within the caller's registry transaction."""
-        secret = prefix + secrets.token_urlsafe(32)
         token_id = str(uuid4())
+        if remember:
+            key = reveal_key(self.reveal_key_path, create=True)
+            if key is None:
+                raise ValueError('The local token reveal key is unavailable. Review the server configuration.')
+            secret = recoverable_secret(key, token_id, prefix)
+        else:
+            secret = prefix + secrets.token_urlsafe(32)
         self.connection.execute(
             "INSERT INTO access_tokens(id,name,token_digest,workspace_ids_json,scopes_json,created_at,expires_at) VALUES(?,?,?,?,?,?,?)",
             (token_id, name.strip(), digest(secret), json.dumps(sorted(set(workspace_ids))),
@@ -594,9 +609,26 @@ class Registry:
     @synchronized
     def get_access_token(self, token_id: str) -> dict[str, Any] | None:
         row = self.connection.execute("SELECT * FROM access_tokens WHERE id=?", (token_id,)).fetchone()
-        return self._token_metadata(row) if row else None
+        return self._token_metadata(row, reveal_key(self.reveal_key_path)) if row else None
 
-    def _token_metadata(self, row: sqlite3.Row) -> dict[str, Any]:
+    @staticmethod
+    def _recover_secret(row: sqlite3.Row, key: bytes | None, restricted: bool) -> str | None:
+        if key is None or row['revoked_at'] or (row['expires_at'] and datetime.fromisoformat(row['expires_at']) <= now()):
+            return None
+        secret = recoverable_secret(key, row['id'], READ_TOKEN_PREFIX if restricted else TOKEN_PREFIX)
+        return secret if secrets.compare_digest(row['token_digest'], digest(secret)) else None
+
+    @synchronized
+    def reveal_access_token(self, token_id: str) -> str:
+        row = self.connection.execute('SELECT * FROM access_tokens WHERE id=?', (token_id,)).fetchone()
+        if row is None:
+            raise LookupError('Access token was not found.')
+        secret = self._recover_secret(row, reveal_key(self.reveal_key_path), self._read_grant(token_id) is not None)
+        if secret is None:
+            raise ValueError('This token cannot be shown. Create a replacement if needed.')
+        return secret
+
+    def _token_metadata(self, row: sqlite3.Row, key: bytes | None) -> dict[str, Any]:
         result = {
             "id": row["id"], "name": row["name"], "workspaceIds": json.loads(row["workspace_ids_json"]),
             "scopes": json.loads(row["scopes_json"]), "createdAt": row["created_at"],
@@ -605,6 +637,8 @@ class Registry:
         grant = self._read_grant(row['id'])
         if grant is not None:
             result['readGrant'] = grant
+        if self._recover_secret(row, key, grant is not None) is not None:
+            result['canReveal'] = True
         return result
 
     def _read_grant(self, token_id: str) -> dict | None:
@@ -618,7 +652,8 @@ class Registry:
 
     @synchronized
     def list_access_tokens(self) -> list[dict[str, Any]]:
-        return [self._token_metadata(row) for row in self.connection.execute("SELECT * FROM access_tokens ORDER BY created_at,id")]
+        key = reveal_key(self.reveal_key_path)
+        return [self._token_metadata(row, key) for row in self.connection.execute("SELECT * FROM access_tokens ORDER BY created_at,id")]
 
     @synchronized
     def authenticate_token(self, secret: str | None) -> Actor | None:

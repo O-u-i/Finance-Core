@@ -1,4 +1,5 @@
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
 Set-StrictMode -Version Latest
 [Environment]::SetEnvironmentVariable('FINANCE_CORE_ADMIN_TOKEN', $null, 'Process')
 [Environment]::SetEnvironmentVariable('FINANCE_CORE_DATA_ROOT', $null, 'Process')
@@ -30,8 +31,12 @@ Write-Host 'PASS: A missing Registry blocks launch without creating a data root.
 $syntheticProject = Join-Path $testRoot 'synthetic-project'
 $defaultRoot = Join-Path $syntheticProject '.local-data/v3'
 $customRoot = Join-Path $syntheticProject 'custom-root'
+Assert-Equal ([FinanceCoreLauncher.Configuration]::CheckDataRoot($null, $null, $syntheticProject)).Code 'FIRST_RUN' 'A fresh default root must support first use'
+Assert-Equal (Test-Path -LiteralPath $defaultRoot) $false 'Checking first use must not create files'
 [System.IO.Directory]::CreateDirectory($defaultRoot) | Out-Null
 [System.IO.Directory]::CreateDirectory($customRoot) | Out-Null
+[System.IO.Directory]::CreateDirectory((Join-Path $defaultRoot 'workspaces')) | Out-Null
+Assert-Equal ([FinanceCoreLauncher.Configuration]::CheckDataRoot($null, $null, $syntheticProject)).Code 'REGISTRY_MISSING' 'A nonempty default root with a missing Registry must block startup'
 [System.IO.File]::WriteAllBytes((Join-Path $defaultRoot 'registry.sqlite3'), [byte[]]@())
 [System.IO.File]::WriteAllBytes((Join-Path $customRoot 'registry.sqlite3'), [byte[]]@())
 $default = [FinanceCoreLauncher.Configuration]::CheckDataRoot($null, $null, $syntheticProject)
@@ -56,10 +61,14 @@ Write-Host 'PASS: Conflicting credential sources require a choice with the user 
 $parentEnvironment = New-Object 'System.Collections.Generic.Dictionary[string,string]' ([StringComparer]::OrdinalIgnoreCase)
 $parentEnvironment['FINANCE_CORE_ADMIN_TOKEN'] = 'synthetic-old-value'
 $parentEnvironment['FINANCE_CORE_DATA_ROOT'] = 'synthetic-root'
+$parentEnvironment['FINANCE_CORE_LAUNCHER_KEY'] = 'synthetic-proof'
+$parentEnvironment['FINANCE_CORE_LAUNCHER_ORIGIN'] = 'synthetic-origin'
 $parentEnvironment['PATH'] = 'synthetic-path'
 $frontendEnvironment = [FinanceCoreLauncher.Configuration]::ChildEnvironment($parentEnvironment, $false, $null, $null)
 Assert-Equal $frontendEnvironment.ContainsKey('FINANCE_CORE_ADMIN_TOKEN') $false 'The frontend must not inherit the admin token'
 Assert-Equal $frontendEnvironment.ContainsKey('FINANCE_CORE_DATA_ROOT') $false 'The frontend must not inherit the data root'
+Assert-Equal $frontendEnvironment.ContainsKey('FINANCE_CORE_LAUNCHER_KEY') $false 'The frontend must not inherit the launcher proof'
+Assert-Equal $frontendEnvironment.ContainsKey('FINANCE_CORE_LAUNCHER_ORIGIN') $false 'The launcher configuration belongs to the backend only'
 $backendChildEnvironment = [FinanceCoreLauncher.Configuration]::ChildEnvironment($parentEnvironment, $true, 'synthetic-new-value', 'synthetic-selected-root')
 Assert-Equal $backendChildEnvironment['FINANCE_CORE_ADMIN_TOKEN'] 'synthetic-new-value' 'The backend must receive the selected credential'
 Assert-Equal $backendChildEnvironment['FINANCE_CORE_DATA_ROOT'] 'synthetic-selected-root' 'The backend must receive the selected data root'
@@ -236,6 +245,18 @@ try {
     $health = Invoke-RestMethod -Uri "http://127.0.0.1:$realFrontendPort/api/v3/health" -TimeoutSec 5
     Assert-Equal $health.service 'finance-core' 'The frontend must proxy to the managed synthetic backend'
     Assert-Equal $health.status 'ok' 'The proxied synthetic backend must be healthy'
+    $launchUrl = $controller.BrowserUrl()
+    $launchOrigin = "http://127.0.0.1:$realFrontendPort"
+    if ($launchUrl -notmatch "^$([regex]::Escape($launchOrigin))/#launch=([0-9a-f]{64})$") {
+        throw 'The managed backend must issue a one-time launch ticket.'
+    }
+    $body = @{ticket=$Matches[1]} | ConvertTo-Json -Compress
+    $headers = @{Origin=$launchOrigin}
+    $session = Invoke-WebRequest -Uri "$launchOrigin/api/v3/_launcher/session" -Method Post -ContentType 'application/json' -Headers $headers -Body $body -UseBasicParsing -SessionVariable browserSession
+    Assert-Equal $session.StatusCode 204 'A local browser must be able to redeem the ticket through the frontend'
+    $me = Invoke-RestMethod -Uri "$launchOrigin/api/v3/me" -WebSession $browserSession
+    Assert-Equal $me.data.id 'local-owner' 'The launcher ticket must establish the ordinary browser session'
+    Write-Host 'PASS: A managed launch ticket creates a browser session through the actual frontend and backend.'
     Assert-Equal $controller.Stop(10000) 'STOPPED' 'The actual FC backend and Vite frontend must stop normally'
     Assert-Equal ([FinanceCoreLauncher.LauncherController]::PortInUse($realBackendPort)) $false 'The actual backend port must be released'
     Assert-Equal ([FinanceCoreLauncher.LauncherController]::PortInUse($realFrontendPort)) $false 'The actual frontend port must be released'
@@ -327,6 +348,7 @@ try {
     Assert-Equal $status.Frontend 'Reachable (not managed)' 'A healthy external frontend must be visible as reachable but unmanaged'
     Assert-Equal $status.CanOpen $true 'A healthy external pair can be opened without being adopted'
     Assert-Equal $status.CanStop $false 'An external pair must not become stoppable by the launcher'
+    Assert-Equal $controller.BrowserUrl() "http://127.0.0.1:$externalWebPort/" 'External services must never receive a launcher ticket'
     $specification.BackendPort = $externalApiPort
     $specification.FrontendPort = $externalWebPort
     Assert-Equal $controller.Start($specification, 1000) 'PORT_IN_USE' 'A healthy external pair must still block launcher startup'

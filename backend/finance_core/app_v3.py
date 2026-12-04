@@ -15,7 +15,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from finance_core import __version__
+from finance_core import API_VERSION, __version__
 from finance_core.api_v3 import create_v3_routers
 from finance_core.registry import Registry
 
@@ -115,7 +115,7 @@ def create_app(
 
     app = FastAPI(
         title="Finance Core API",
-        version=__version__,
+        version=API_VERSION,
         description="Local-first deterministic finance domain and multi-vault data service.",
         lifespan=lifespan,
     )
@@ -126,11 +126,17 @@ def create_app(
     app.state.release_commit = public_commit(
         release_commit if release_commit is not None else os.environ.get("FINANCE_CORE_RELEASE_COMMIT")
     )
-    global_router, scoped_router = create_v3_routers(configured_admin_token)
+    global_router, scoped_router = create_v3_routers(
+        configured_admin_token,
+        launcher_key=os.environ.get("FINANCE_CORE_LAUNCHER_KEY", ""),
+        launcher_origin=os.environ.get("FINANCE_CORE_LAUNCHER_ORIGIN", ""),
+    )
     app.include_router(global_router)
     app.include_router(scoped_router)
     from finance_core.api_personal import create_personal_router
     app.include_router(create_personal_router())
+    from finance_core.api_living import create_living_router
+    app.include_router(create_living_router())
     from finance_core.api_reader import create_reader_router
     app.include_router(create_reader_router())
     from finance_core.api_portfolio_review import create_portfolio_review_router

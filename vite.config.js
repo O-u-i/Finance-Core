@@ -1,11 +1,16 @@
 import { defineConfig } from 'vite';
 import { fileURLToPath } from 'node:url';
 
+const apiTarget = process.env.FC_UI_API_TARGET || 'http://127.0.0.1:8788';
+
 export default defineConfig({
-  define: { __FC_API_URL__: JSON.stringify(process.env.FC_UI_API_TARGET || 'http://127.0.0.1:8788') },
+  define: {
+    __FC_API_URL__: JSON.stringify(apiTarget),
+    __FC_LAUNCHER_MANAGED__: process.env.FINANCE_CORE_LAUNCHER_MANAGED === '1',
+  },
   optimizeDeps: { entries: ['index.html'] },
   build: {
-    outDir: 'dist/v3.12.0',
+    outDir: 'dist/v3.13.0',
     emptyOutDir: false,
     modulePreload: false,
     rollupOptions: {
@@ -37,7 +42,9 @@ export default defineConfig({
       ],
     },
     proxy: {
-      '/api': process.env.FC_UI_API_TARGET || 'http://127.0.0.1:8788',
+      // The handoff endpoint validates the browser-facing Host and Origin together.
+      '/api/v3/_launcher/': { target: apiTarget, changeOrigin: false },
+      '/api': apiTarget,
     },
   },
 });

@@ -27,13 +27,13 @@ export const configurationViews = ['overview', 'master', 'settings'];
 const sections = {
   journal: [['drafts','Unposted drafts'],['entries','Posted journal']],
   assets: [['valuations','Asset valuations'],['liabilities','Personal liabilities']],
-  plans: [['plan-editor','Cash-flow plans'],['manage','Manage plans'],['totals','Scheduled category totals']],
-  monthlyreview: [['review','Investment monthly review'],['close','Immutable month close']],
+  plans: [['plan-editor','Cash-flow plans'],['manage','Manage plans'],['totals','Scheduled category totals'],['version-history','Plan version history']],
+  monthlyreview: [['review','Investment monthly review'],['close','Consolidated month close']],
   legacyreview: [['comparison','Three-month comparison'],['coverage','Corrections and coverage']],
   livingdata: [['import','Import legacy monthly observations'],['export','Living export']],
   data: [['import','Import drafts','Import'],['backup','Investment export','Segment export'],['recurring','Recurring draft templates','Recurring drafts'],['batch','Atomic batch creation','Atomic batch']],
   planning: [['accounts','Living accounts','Living accounts'],['snapshots','Balance snapshots','Snapshots'],['plans','Cash-flow plans','Cash-flow plans'],['summary','Living balance summary','Summary']],
-  settings: [['configuration','Workspace configuration'],['reader-access','Read-only connections'],['api-access','API access'],['export','Export & backup'],['restore','Restore an empty ledger'],['workspaces','Workspaces'],['issued-access','Issued access'],['about','About Finance Core']],
+  settings: [['workspaces','Workspaces'],['configuration','Workspace configuration'],['reader-access','Read-only connections'],['api-access','API access'],['issued-access','Issued access'],['export','Export & backup'],['restore','Restore an empty ledger'],['about','About Finance Core']],
 };
 export function pageSections(view, legacy = false) {
   let values = sections[view] || [];
@@ -72,6 +72,14 @@ export function selectedRecordedMonth(route, now = new Date()) {
   return /^[0-9]{4}-(0[1-9]|1[0-2])$/.test(month) ? month : shanghaiDate(now).slice(0, 7);
 }
 
+export function monthRange(month) {
+  if (!/^[0-9]{4}-(0[1-9]|1[0-2])$/.test(month) || month.startsWith('0000')) return null;
+  const [year, number] = month.split('-').map(Number);
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const last = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][number - 1];
+  return { from: `${month}-01`, to: `${month}-${last}` };
+}
+
 export function viewPaths(view, tab = '', now = new Date(), segment = '', asOfMonth = '') {
   const month = selectedMonth({ tab, month: asOfMonth }, now);
   if (view === 'legacyreview' || (view === 'monthlyreview' && !segment)) return { monthlyReview: `/reports/${segment ? 'monthly-activity-review' : 'monthly-review'}?month=${month}` };
@@ -83,16 +91,22 @@ export function viewPaths(view, tab = '', now = new Date(), segment = '', asOfMo
   if (view === 'master') return { ...views.master[1], ...personal, living: '/living-accounts', ...(tab === 'ownership' ? {
     legacyMapping: '/legacy-living-mapping', arrangements: '/investment-arrangements', personalReport: `/reports/personal-balance-sheet?month=${month}`,
   } : {}), ...(tab === 'opening' ? { openingRecords: '/opening-balances', balanceRecords: '/balance-records' } : {}), ...(tab === 'repayments' ? { debtRepayments: '/debt-repayment-arrangements' } : {}) };
-  if (view === 'balances') return { ...personal, ...recorded, observations: '/monthly-observations' };
+  if (view === 'balances') {
+    const day = shanghaiDate(now);
+    return { ...personal, ...recorded, observations: '/monthly-observations', livingRecords: '/living-records',
+      latestLivingReview: `/reports/living-review?from=${day}&to=${day}&basis=record` };
+  }
   if (['assets','monthlyreview','livingreview','livingdata'].includes(view)) {
     const result = { ...views[view][1], ...personal, assets: '/non-financial-assets', observations: '/monthly-observations', arrangements: '/investment-arrangements', closes: '/monthly-closes' };
     const report = view === 'livingreview' ? 'living-monthly-review' : view === 'monthlyreview' ? 'investment-monthly-review' : 'personal-balance-sheet';
     result.personalReport = `/reports/${report}?month=${view === 'livingreview' ? recordedMonth : month}`;
+    if (view === 'monthlyreview') result.investmentSummary = `/reports/investment-monthly-summary?month=${month}`;
     if (view === 'livingreview') Object.assign(result, recorded);
     return result;
   }
-  if (view === 'planning') return { ...views.planning[1], planReport: `/reports/monthly-plans?month=${recordedMonth}` };
-  if (view === 'plans') return { ...views[view][1], financialAccounts: '/financial-accounts', planReport: `/reports/monthly-plans?month=${recordedMonth}` };
+  if (['planning', 'plans'].includes(view)) return { ...views[view][1], financialAccounts: '/financial-accounts',
+    planReport: `/reports/monthly-plans?month=${recordedMonth}`, versionedPlanReport: `/reports/cf-plans?month=${recordedMonth}`,
+    planHistory: '/cf-plan-versions' };
   return views[view][1];
 }
 

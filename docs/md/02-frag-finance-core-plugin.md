@@ -1,6 +1,6 @@
 # Optional Finance Core reader for FRAG-harness (v1.12.0)
 
-Finance Core product 3.12.0 runs independently with API 3.12.0, ledger schema 3 and registry schema 1. FC owns financial calculations, authentication, storage and writes. The optional protocol-2 reader supplies selected evidence to FRAG's authorization and review workflow.
+Finance Core product 3.13.0 runs independently with API 3.12.0, ledger schema 4 for new Vaults and registry schema 1. FC owns financial calculations, authentication, storage and writes. The optional protocol-2 reader supplies selected evidence to FRAG's authorization and review workflow.
 
 ## Compatibility and artifact
 
@@ -21,7 +21,7 @@ The archive contains exactly those three root files. The manifest pins both code
 
 ## One-flow connection
 
-In **FC Settings → Read-only connections**, choose a Vault and the **Selected items** range. Select the items required for the review. Create the connection, expand **FRAG configuration**, and select **Copy FRAG configuration**. FC assembles the local addresses, read token and Vault ID with an empty initial FRAG selection. The owner UI shows the secret once.
+In **FC Settings → Read-only connections → New connection**, choose a Vault. Select **Selected items** for individually authorized reviews. Expansion under **FRAG configuration** provides the API and UI addresses, read token and Vault ID, with an empty initial FRAG selection. Reopen an active connection configured for reveal from **Settings → Issued access**.
 
 With a matching Host, run `FRAG: Connect Finance Core` from the VS Code Command Palette. Save the configuration in the private `fc.env` file opened by the Host. In FRAG Settings, use **Check connection**, choose the review subset, and select **Save authorization**. Keep credentials in the private local configuration. [API/grant contract and rollback](12-financial-reader-access.md).
 

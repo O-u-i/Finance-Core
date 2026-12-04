@@ -33,7 +33,7 @@ class PersonalFinanceRepository:
         self.ledger = ledger
         self.connection = ledger.connection
         self.snapshot = PersonalFinanceSnapshot(self.connection)
-        if schema_version(self.connection) != 3:
+        if schema_version(self.connection) < 3:
             raise RevisionConflict('Schema 3 requires an explicit stopped-writer migration into a new Vault copy.')
 
     def accounts(self) -> list[dict]:

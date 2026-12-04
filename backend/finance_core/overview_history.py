@@ -13,8 +13,9 @@ from finance_core.recorded_balances import balance_order
 
 
 def account_history(start: date, end: date, currency: str, living: list, balances: list,
-                    state: dict, ledger: dict, blocked: bool, linked: set, unresolved: dict) -> dict:
-    dates = {start.isoformat(), end.isoformat()}
+                    state: dict, ledger: dict, blocked: bool, linked: set, unresolved: dict,
+                    *, observed_days=(), cash_records=None) -> dict:
+    dates = {start.isoformat(), end.isoformat(), *observed_days}
     records = {}
     for account, _, _ in living:
         rows = sorted((item for item in balances if item['subjectId'] == account['id'] and item['currency'] == currency),
@@ -22,18 +23,30 @@ def account_history(start: date, end: date, currency: str, living: list, balance
         records[account['id']] = rows
         dates.update(item['observedDate'] for item in rows if start.isoformat() <= item['observedDate'])
     cash_accounts = [item for item in state['accounts'] if item['segment'] == 'investment' and item['type'] == 'asset'
-                     and item['subtype'].lower() == 'cash' and currency in item['allowedCommodityCodes']]
+                     and item['subtype'].strip().casefold() == 'cash' and currency in item['allowedCommodityCodes']]
     events = {item['id']: [] for item in cash_accounts}
     for posting in state['postings']:
         if posting['account_id'] not in events or posting['commodity_code'] != currency or posting['entry_id'] not in ledger['entries']:
             continue
-        day = ledger['dates'][posting['entry_id']].isoformat()
+        entry_id = posting['entry_id']
+        day = ledger['dates'][entry_id].isoformat()
         amount = Decimal(posting['units'])
         signed = amount if posting['side'] == 'debit' else decimal_sub(Decimal(0), amount)
-        events[posting['account_id']].append((day, signed))
-        if start.isoformat() <= day:
+        events[posting['account_id']].append(((day, ledger['entries'][entry_id]['posted_at'], entry_id), signed))
+        if cash_records is None and start.isoformat() <= day:
             dates.add(day)
-    dates = sorted(dates)
+    points_by_key = [(day, '\uffff', '') for day in dates]
+    labels = None
+    if cash_records is not None:
+        observed = set(observed_days)
+        cash_days = {day for day, _, _ in cash_records}
+        points_by_key = [key for key in points_by_key if key[0] not in cash_days or key[0] in observed]
+        points_by_key += cash_records
+    points_by_key.sort()
+    dates = [day for day, _, _ in points_by_key]
+    if cash_records is not None:
+        labels = [f"Investment · {ledger['entries'][identifier]['description']}" if identifier else 'Day end'
+                  for _, _, identifier in points_by_key]
     cash_recorded = any(events.values())
     series = []
     for account, _, _ in living:
@@ -54,8 +67,8 @@ def account_history(start: date, end: date, currency: str, living: list, balance
     for account in cash_accounts:
         values = sorted(events[account['id']], key=lambda item: item[0])
         points, cursor, current = [], 0, Decimal(0)
-        for day in dates:
-            while cursor < len(values) and values[cursor][0] <= day:
+        for key in points_by_key:
+            while cursor < len(values) and values[cursor][0] <= key:
                 current = decimal_add(current, values[cursor][1])
                 cursor += 1
             points.append(canonical_decimal(current) if cash_recorded and not blocked else None)
@@ -83,4 +96,7 @@ def account_history(start: date, end: date, currency: str, living: list, balance
         for item in members:
             amount = item['points'][-1]
             item['sharePercent'] = canonical_decimal(quantize_ratio(decimal_mul(Decimal(amount), Decimal(100)), Decimal(whole), 2)) if percentages_known else None
-    return {'dates': dates, 'series': totals + series, 'basis': 'last-observed-living-and-posted-investment-cash'}
+    result = {'dates': dates, 'series': totals + series, 'basis': 'last-observed-living-and-posted-investment-cash'}
+    if labels is not None:
+        result['recordLabels'] = labels
+    return result

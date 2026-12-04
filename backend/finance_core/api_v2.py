@@ -64,6 +64,7 @@ from finance_core.contracts_v3 import (
     WorldResponse,
 )
 from finance_core.ledger_repository import LedgerRepository, dump
+from finance_core.ledger_backup import unwrap_backup
 from finance_core.accounting_csv import AccountingRowsRequest, balanced_drafts
 from finance_core.schema_migration import schema_version
 from finance_core.personal_finance_snapshot import RevisionConflict, SchemaMigrationRequired
@@ -622,10 +623,11 @@ def create_v2_router(
         except ValueError as error:
             raise HTTPException(409, detail={'code': 'FULL_VAULT_BACKUP_REQUIRED', 'message': str(error)}) from error
 
-    @router.post("/backup/restore", status_code=201, openapi_extra={'x-fc-owner-required-backup-formats': [3, 4]})
+    @router.post("/backup/restore", status_code=201, openapi_extra={'x-fc-owner-required-backup-formats': [3, 4, 5]})
     def restore_backup(request: Request, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        payload = unwrap_backup(payload)
         # The legacy consumer endpoint must not bypass the full-Vault owner gate.
-        if payload.get('formatVersion') in (3, 4) and not getattr(getattr(request.state, 'actor', None), 'is_admin', False):
+        if payload.get('formatVersion') in (3, 4, 5) and not getattr(getattr(request.state, 'actor', None), 'is_admin', False):
             raise HTTPException(403, detail={'code': 'TOKEN_SCOPE_DENIED', 'message': 'Full Vault restore requires an owner session.'})
         try:
             return {"restored": repo(request).restore_backup(payload)}

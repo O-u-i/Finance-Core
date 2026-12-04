@@ -140,7 +140,7 @@ def test_schema_two_refuses_explicitly_without_upgrade_or_financial_changes(tmp_
         wid = create_workspace(api)['id']
     # Fixture preparation only. All behavior and preservation assertions use HTTP.
     with sqlite3.connect(root / 'workspaces' / wid / 'finance-core.sqlite3') as connection:
-        connection.execute('DELETE FROM schema_migrations WHERE version=3')
+        connection.execute('DELETE FROM schema_migrations WHERE version>=3')
     with TestClient(app) as api:
         api.post('/api/v3/session', json={'adminToken': 'synthetic'})
         prefix = f'/api/v3/workspaces/{wid}'

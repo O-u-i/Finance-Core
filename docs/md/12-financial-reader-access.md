@@ -2,13 +2,13 @@
 
 ## User flow
 
-1. Open FC **Settings → Read-only connections** in an owner session.
+1. Open FC **Settings → Read-only connections → New connection** in an owner session.
 2. Choose one active Vault. **Selected items** opens a searchable list grouped by Reports, Investment, and Living. The other ranges include **Investment**, **Living**, and **All financial data**.
-3. Select **Create read-only connection**. For a local client, use the API address, Vault ID, and one-time token. For FRAG, expand **FRAG configuration**, then select **Copy FRAG configuration**. Initial FRAG record selection is empty.
+3. Select **Create read-only connection**. For a local client, copy the API address, Vault ID and access token. For FRAG, expand **FRAG configuration**, then select **Copy FRAG configuration**. Initial FRAG record selection is empty.
 4. With a matching Host, run `FRAG: Connect Finance Core` from the VS Code Command Palette. Save the configuration in the private `fc.env` opened by the Host.
 5. In FRAG Settings, **Check connection**, select a smaller subset, approve and **Save authorization**. Checking reads identity, permission and item names only, not financial reports.
 
-The configuration is shown once in the FC owner UI. It is cleared on navigation, Workspace switch or sign-out and never stored in browser storage. Keep the copied secret local; never paste it into chat, a Webview, Git, screenshots or logs. FC owner authentication is never passed to FRAG.
+Reopen the configuration with **Settings → Issued access → Show connection**. Finance Core never stores the revealed value in browser storage. Keep the copied secret local; never paste it into chat, a Webview, Git, screenshots or logs. FC owner authentication is never passed to FRAG.
 
 ## Token contract
 
@@ -32,14 +32,23 @@ The configuration is shown once in the FC owner UI. It is cleared on navigation,
 
 Nonselected modes require empty `itemIds`; selected mode requires distinct valid IDs, at most 500. Exactly one Workspace and read-only scope are mandatory. Duplicate or invalid item requests issue no token. The token's date-independent range is the maximum; FRAG still explicitly selects records and report dates beneath it.
 
-The owner receives the secret once; `Cache-Control: no-store` prevents response caching. Token metadata and `GET /api/v3/access-token-self` include `readGrant` but never the secret. Existing expiry/revocation applies. New tokens are `fcv3r_…`; older FC releases reject that prefix instead of silently ignoring a scope restriction. Legacy `fcv3_…` tokens retain previous capabilities and never gain these personal reader routes.
+Creation responses contain the secret and use `Cache-Control: no-store`. Clients
+can opt in to later retrieval with `"remember": true`, as the FC UI does. Active
+opt-in credentials have `canReveal` in the owner's list and can be retrieved
+with an owner-session `POST /api/v3/access-tokens/{token_id}/reveal` response
+(`{"token":"…"}`, not cacheable). Bearer tokens cannot call this operation.
+Earlier hash-only tokens are not recoverable. List metadata and
+`GET /api/v3/access-token-self` never contain the secret; existing expiry and
+revocation still apply. Dedicated tokens are `fcv3r_…`; older FC releases reject
+that prefix instead of silently ignoring a scope restriction. Legacy `fcv3_…`
+tokens retain previous capabilities and never gain these personal reader routes.
 
 Dedicated grants permit GET only, through the catalog/item routes or an authorized released summary. Raw Journal collections, owner financial routes, backups/restores, token management, other Vaults and writes are denied. Item membership is revalidated inside the financial read transaction. Renaming or adding records does not let a token cross its Vault/segment boundary.
 
 ## General API access and irreversible cleanup
 
 **Settings → API access** issues general ledger tokens for local clients.
-Its **Read / Write / Both** selector maps exactly to `ledger:read`,
+Its **Read / Write / Read and write** selector maps exactly to `ledger:read`,
 `ledger:write`, or both scopes. Write alone does not grant read access. These
 tokens do not receive `readGrant`, owner privileges or a FRAG configuration.
 Use **Read-only connections** for granular read grants.
@@ -54,8 +63,9 @@ An owner session may explicitly remove inactive control-plane records:
   Vault and `{"confirmName":"exact current Vault name"}`. It validates the
   quarantine operation's recorded single-file move and rejects extra files,
   changed/linked paths, hardlinks or a missing database without a matching
-  prior purge intent. It removes exactly that database and the Vault record;
-  it never recursively deletes directories, sidecars or backups.
+  prior purge intent. If quarantine recorded no file and both the source and
+  quarantine directories have no files, it removes only the registry entry.
+  It never recursively deletes directories, sidecars or backups.
 
 Both routes require an owner session, retain same-origin protection and audit
 history, return no credentials or private paths, and have **no undo**. No
@@ -82,7 +92,7 @@ Owner session or dedicated financial-read grant; legacy tokens are denied. Retur
 - `data.schemaVersion: 1`, `data.readGrant`;
 - authorized `items`: exact opaque `id`, human-readable `label`, `kind`, `segment`.
 
-No balances, postings, dates or report facts are fetched for this discovery. Catalog limit: 500 items and 60 KiB of item JSON; overflow refuses, never silently truncates. Ledger schema 3 is required; reads never migrate a Vault or require historical re-entry.
+No balances, postings, dates or report facts are fetched for this discovery. The catalog accepts up to 500 items and 60 KiB of item JSON and rejects overflow. It supports ledger schemas 3 and 4 without requiring a migration or historical re-entry.
 
 Items include `account`, `asset`, `plan`, `arrangement`, `transfer` and the report families `report:monthly-review`, `report:month-to-date`, `report:economic-evidence`. Monthly reports describe the whole Journal; economic evidence describes its whole-Vault recorded scope. Report dates remain explicit in the existing report endpoints.
 
@@ -108,9 +118,9 @@ Revision binds the exact emitted projection, not request time or the token. The 
 
 ## Versions, storage and rollback
 
-FC product **3.12.0** / API **3.12.0** pairs with official reader **1.12.0 / protocol 2**. The current FRAG Host still pins reader **1.11.0** / API **3.11.0**. A matching Host update is required. The [reader artifact contract](02-frag-finance-core-plugin.md) records the exact archive hash.
+FC product **3.13.0** / API **3.12.0** pairs with official reader **1.12.0 / protocol 2**. The current FRAG Host still pins reader **1.11.0** / API **3.11.0**. A matching Host update is required. The [reader artifact contract](02-frag-finance-core-plugin.md) records the exact archive hash.
 
-Financial ledger schema remains **3**; existing records, debt history and dates are unchanged. Registry schema version remains **1** with an additive `access_token_read_grants` child table created atomically only when an owner explicitly creates the first dedicated token. Startup and legacy-token use do not create it. Tokens are control-plane state, not data imported into a Vault backup.
+New financial Vaults use ledger schema **4**. Existing schema 3 Vaults can be read in place. Registry schema **1** adds the `access_token_read_grants` child table atomically when an owner explicitly creates the first dedicated token. Issued tokens belong to the Registry and stay outside Vault backups.
 
 Revoke an issued grant in **Settings → Issued access**. No financial records are changed. Retain registry/Vault backups and old installations for a reviewed rollback; never replace new scoped tokens with unrestricted legacy ones to defeat their restriction. FRAG preserves an explicit reader disable and can disable the source without FC being online. No automatic commit, release, production installation, real financial Run or Slice C is included.
 

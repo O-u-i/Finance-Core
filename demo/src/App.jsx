@@ -6,12 +6,16 @@ import { Button, Field, Logo, Panel, Select, Tabs } from './components.jsx';
 import BranchedMenu from './BranchedMenu.jsx';
 // Authentication does not need to download or transform Workspace forms and CSV tooling.
 const named = (load, name) => lazy(() => load().then(module => ({ default: module[name] })));
+const sectionNodes = () => [...document.querySelectorAll('#main-content [data-section-title]')].filter(node => !node.closest('dialog'));
+const matchesSection = (node, item) => node.dataset.sectionKey === item.key || node.dataset.sectionTitle === item.label;
+const railClearance = () => Math.max(innerHeight / 4, (document.querySelector('.workbench-nav')?.getBoundingClientRect().bottom || 0) + 24);
 const Setup = lazy(() => import('./pages/Setup.jsx'));
 const Journal = lazy(() => import('./pages/Journal.jsx'));
 const Master = lazy(() => import('./pages/Master.jsx'));
 const Planning = lazy(() => import('./pages/Planning.jsx'));
 const Data = lazy(() => import('./pages/Data.jsx'));
 const Settings = lazy(() => import('./pages/Settings.jsx'));
+const WorkspaceSettings = named(() => import('./pages/Settings.jsx'), 'WorkspaceSettings');
 const MonthlyReview = lazy(() => import('./pages/MonthlyReview.jsx'));
 const Reports = named(() => import('./pages/Dashboard.jsx'), 'Reports');
 const AssetsLiabilities = named(() => import('./pages/PersonalFinance.jsx'), 'AssetsLiabilities');
@@ -34,11 +38,11 @@ function Auth({ fc }) {
   }}><fieldset disabled={fc.busy}><Field label="Admin token"><input name="adminToken" type="password" autoComplete="current-password" required/></Field><Button primary type="submit">Enter Finance Core</Button></fieldset></form><div className="saved-signin-actions"><h3>Saved sign-in</h3><p>Forget a previous sign-in on this browser. Your workspaces and records are kept.</p><Button disabled={fc.busy} onClick={fc.signOut}>Forget saved sign-in</Button></div></Panel></div>;
 }
 function Wizard({ fc }) {
+  if (fc.workspaces.length) return <div className="wizard-layout"><Logo/><Suspense fallback={<p role="status">Loading workspaces…</p>}><WorkspaceSettings fc={fc}/></Suspense><Button disabled={fc.busy} onClick={fc.signOut}>Sign out</Button></div>;
   return <div className="wizard-layout"><Logo/><Panel title="Create your first workspace" description="Choose a personal Vault for your records or an empty sandbox for synthetic examples."><form onSubmit={(event) => {
     event.preventDefault(); const values = Object.fromEntries(new FormData(event.currentTarget));
     fc.run(async (api) => { const result = await api.request('/api/v3/workspaces', { method: 'POST', body: values }); await fc.bootstrap(); return result; }, 'Workspace created.', { write: false, reload: false });
   }}><fieldset disabled={fc.busy}><Field label="Workspace name"><input name="displayName" required maxLength={120}/></Field><Field label="Kind"><select name="kind"><option value="personal">Personal</option><option value="sandbox">Sandbox</option></select></Field><Button primary>Create workspace</Button></fieldset></form>
-  {fc.workspaces.filter((item) => item.status === 'archived').map((item) => <Button key={item.id} disabled={fc.busy} onClick={() => fc.run(async (api) => { const result = await api.request(`/api/v3/workspaces/${item.id}`, { method: 'PATCH', body: { status: 'active' } }); await fc.bootstrap(); return result; }, 'Workspace restored.', { write: false, reload: false })}>Restore {item.displayName}</Button>)}
   {fc.controlUndo && <Button disabled={fc.busy} onClick={() => fc.run(async (api) => { const result = await api.request('/api/v3/undo', { method: 'POST', body: { undoToken: fc.controlUndo.undoToken } }); fc.setControlUndo(null); await fc.bootstrap(); return result; }, 'Workspace operation undone.', { write: false, reload: false })}>Undo workspace operation</Button>}
   </Panel><Button disabled={fc.busy} onClick={fc.signOut}>Sign out</Button></div>;
 }
@@ -46,6 +50,8 @@ export default function App() {
   const fc = useFinance(); const [menu, setMenu] = useState(false);
   const [showLoading, setShowLoading] = useState(false);
   const [selection, setSelection] = useState(null), [pendingSection, setPendingSection] = useState(null);
+  const sectionJump = useRef(null);
+  const overviewEntry = useRef(null);
   const previousPage = useRef(fc.route.view);
   useEffect(() => { setMenu(false); }, [fc.route.view]);
   useEffect(() => {
@@ -66,10 +72,17 @@ export default function App() {
     : fc.route.view === 'monthlyreview' && (!fc.route.segment || fc.migrationRequired) ? MonthlyReview : pages[fc.route.view];
   const blocked = !fc.setup.ready && !configurationViews.includes(fc.route.view);
   const sections = pageSections(activityReview ? 'legacyreview' : fc.route.view,fc.migrationRequired);
-  const activeSection = selection?.workspace === fc.workspace?.id && selection?.view === fc.route.view && selection?.tab === fc.route.tab
-    ? selection.key : sections.find(item => item.tab && item.tab === (fc.route.tab || sections[0]?.tab))?.key;
+  const sectionRoute = JSON.stringify([fc.workspace?.id, fc.route.view, fc.route.tab, fc.route.month]);
+  const activeSection = selection?.route === sectionRoute && sections.some(item => item.key === selection.key) ? selection.key :
+    sections.find(item => item.tab === (fc.route.tab || sections[0]?.tab))?.key || sections[0]?.key;
   const tabs = pageTabs(fc.route.view,fc.migrationRequired);
   const scrollTo = top => window.scrollTo({top,behavior:matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'});
+  const backToTop = () => {
+    sectionJump.current = null;
+    setPendingSection(null);
+    overviewEntry.current?.focus({ preventScroll: true });
+    scrollTo(0);
+  };
   useEffect(() => {
     if (previousPage.current !== fc.route.view && !pendingSection) {
       const heading = document.querySelector('#main-content .page-heading') || document.getElementById('main-content');
@@ -79,14 +92,52 @@ export default function App() {
     previousPage.current = fc.route.view;
   }, [fc.route.view,pendingSection]);
   const locateSection = item => {
-    const node = [...document.querySelectorAll('#main-content [data-section-title]')].find(node => !node.closest('dialog') && (node.dataset.sectionKey === item.key || node.dataset.sectionTitle === item.label));
+    const node = sectionNodes().find(node => matchesSection(node, item));
     if (!node) return false;
     for (let ancestor = node.parentElement; ancestor; ancestor = ancestor.parentElement) if (ancestor.tagName === 'DETAILS') ancestor.open = true;
-    const clearance = Math.max(innerHeight / 4, (document.querySelector('.workbench-nav')?.getBoundingClientRect().bottom || 0) + 24);
-    scrollTo(Math.max(0, scrollY + node.getBoundingClientRect().top - clearance));
-    setSelection({workspace:fc.workspace.id,view:fc.route.view,tab:fc.route.tab,key:item.key});
+    const top = Math.max(0, Math.min(document.documentElement.scrollHeight - innerHeight, scrollY + node.getBoundingClientRect().top - railClearance()));
+    sectionJump.current = { route: sectionRoute, top, until: performance.now() + 1200 };
+    setSelection({ route: sectionRoute, key: item.key });
+    scrollTo(top);
     return true; // Keep focus on the activated menu button, not on the destination heading.
   };
+  useEffect(() => {
+    if (fc.loading || blocked || sections.length < 2) return;
+    let frame = 0;
+    const followScroll = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const jump = sectionJump.current;
+        if (jump?.route === sectionRoute && performance.now() < jump.until) {
+          if (Math.abs(scrollY - jump.top) <= 2) sectionJump.current = null;
+          return;
+        }
+        const visible = sectionNodes().filter(node => node.getClientRects().length).flatMap(node => {
+          const item = sections.find(value => matchesSection(node, value));
+          return item ? [{ key: item.key, top: node.getBoundingClientRect().top }] : [];
+        });
+        if (!visible.length) return;
+        const atEnd = scrollY > 0 && scrollY + innerHeight >= document.documentElement.scrollHeight - 2;
+        const active = visible.findLast(item => item.top <= (atEnd ? innerHeight : railClearance()) + 2) || visible[0];
+        setSelection(current => current?.route === sectionRoute && current?.key === active.key ? current : { route: sectionRoute, key: active.key });
+      });
+    };
+    const interruptJump = () => { sectionJump.current = null; };
+    window.addEventListener('scroll', followScroll, { passive: true });
+    window.addEventListener('wheel', interruptJump, { passive: true });
+    window.addEventListener('touchmove', interruptJump, { passive: true });
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener('scroll', followScroll);
+      window.removeEventListener('wheel', interruptJump);
+      window.removeEventListener('touchmove', interruptJump);
+    };
+  }, [sectionRoute, fc.loading, blocked, activityReview, fc.migrationRequired]);
+  useEffect(() => {
+    if (!fc.workspace?.id || fc.route.view !== 'settings' || !fc.route.tab) return;
+    const item = pageSections('settings').find(value => value.key === fc.route.tab);
+    if (item) setPendingSection({workspace:fc.workspace.id,view:'settings',tab:fc.route.tab,item});
+  }, [fc.workspace?.id,fc.route.view,fc.route.tab]);
   useEffect(() => {
     if (!pendingSection || fc.loading) return;
     if (pendingSection.workspace !== fc.workspace?.id || pendingSection.view !== fc.route.view || pendingSection.tab !== fc.route.tab || blocked) { setPendingSection(null); return; }
@@ -111,13 +162,15 @@ export default function App() {
   return <><a href="#main-content" className="skip-link" onClick={(e) => { e.preventDefault(); document.querySelector('#main-content')?.focus(); }}>Skip to content</a>
     {fc.notice && <div className={`global-notice notice ${fc.notice.error ? 'error' : 'success'}`} role={fc.notice.error ? 'alert' : 'status'}><span>{fc.notice.text}</span><Button aria-label="Dismiss notification" onClick={() => fc.setNotice(null)}>×</Button></div>}
     {fc.session === 'unavailable' && <div className="connection-state"><Logo/><h1>Finance Core is unavailable</h1><p>Start the local backend and try again.</p><Button primary onClick={fc.bootstrap}>Retry connection</Button><Button disabled={fc.busy} onClick={fc.signOut}>Forget saved sign-in</Button></div>}
-    {['connecting', 'login'].includes(fc.session) && <Auth fc={fc}/>}
+    {fc.session === 'connecting' && <div className="connection-state" role="status"><Logo/><h1>Connecting to Finance Core…</h1></div>}
+    {fc.session === 'launcher-required' && <main id="main-content" tabIndex={-1} className="connection-state"><Logo/><h1>Open Finance Core from the launcher</h1><p>Choose <strong>Open Finance Core</strong> in the Windows launcher to sign in.</p></main>}
+    {fc.session === 'login' && <Auth fc={fc}/>}
     {fc.session === 'wizard' && <Wizard fc={fc}/>}
     {fc.session === 'ready' && fc.workspace && <div className="app-shell" data-segment={globalPage ? 'shared' : segment}>
       <header className="workbench-header">
-        <button className="overview-entry" aria-current={fc.route.view === 'overview' ? 'page' : undefined} disabled={fc.busy} onClick={() => fc.navigate('overview')}>Overview</button>
+        <button ref={overviewEntry} className="overview-entry" aria-current={fc.route.view === 'overview' ? 'page' : undefined} disabled={fc.busy} onClick={() => fc.navigate('overview')}>Overview</button>
         <a className="workbench-logo" href="#/overview" onClick={event => { event.preventDefault(); fc.navigate('overview'); }}><Logo markOnly small/></a>
-        <div className="workbench-session"><div className="workspace-tools"><Select label="Workspace" value={fc.workspace.id} disabled={fc.busy} onChange={fc.switchWorkspace} options={fc.workspaces.filter(item => item.status !== 'quarantined').map(item => ({ value: item.id, label: item.displayName }))}/></div><Button disabled={fc.busy} onClick={fc.signOut}>Sign out</Button></div>
+        <div className="workbench-session"><div className="workspace-tools"><Select label="Workspace" value={fc.workspace.id} disabled={fc.busy} onChange={fc.switchWorkspace} options={fc.workspaces.filter(item => item.status === 'active' || item.id === fc.workspace.id).map(item => ({ value: item.id, label: item.displayName }))}/></div><Button disabled={fc.busy} onClick={fc.signOut}>Sign out</Button></div>
       </header>
       <nav className="workbench-nav" aria-label="Global navigation">
         <div className="segment-entries">{['investment','living'].map(value => <button key={value} data-segment={value} disabled={fc.busy} aria-current={!globalPage && segment === value ? 'page' : undefined} onClick={() => fc.navigate(value === 'living' ? 'balances' : 'journal','',value)}>{value === 'living' ? 'Living' : 'Investment'}</button>)}</div>
@@ -145,6 +198,9 @@ export default function App() {
       </main>
       </Suspense>
       </div>
+      {!globalPage && <Button type="button" className="back-to-top" aria-label="Back to top" title="Back to top" onClick={backToTop}>
+        <svg viewBox="0 0 16 16" width="20" height="20" aria-hidden="true"><path d="m4 10 4-4 4 4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/></svg>
+      </Button>}
       <footer className="workbench-footer"><span>Finance Core {SERVICE_VERSION}</span><a href="/THIRD-PARTY-NOTICES.txt" target="_blank" rel="noreferrer">Third-party notices</a></footer>
     </div>}
   </>;
