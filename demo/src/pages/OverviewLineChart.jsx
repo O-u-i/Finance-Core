@@ -6,6 +6,7 @@ const colors = {
   living: ['#23623D', '#4E7935', '#256E57', '#628043', '#3E7355'],
   investment: ['#2D5C92', '#4A6A9E', '#316E8E', '#455C88', '#4268A6'],
 };
+const order = ['living-balance', 'living-liability', 'investment-cash'];
 
 // Only plot geometry uses Number. Money and percentages come from the FC backend.
 export function lineGeometry(dates, series, width = 640, orderedRecords = false) {
@@ -44,19 +45,27 @@ export function lineGeometry(dates, series, width = 640, orderedRecords = false)
 export default function OverviewLineChart({ history, unit, published = false }) {
   const id = useId(), plot = useRef(null);
   const dates = history?.dates || [], available = history?.series || [];
-  const [chosen, setChosen] = useState(() => available.filter(item => item.kind === 'total').slice(0, 5).map(item => item.id));
+  const earlier = history?.earlierCategories || [];
+  const [chosen, setChosen] = useState(null);
   const [cursor, setCursor] = useState(null), [width, setWidth] = useState(640);
-  useEffect(() => { setChosen(current => current.filter(identifier => available.some(item => item.id === identifier))); setCursor(null); }, [history]);
+  useEffect(() => { setCursor(null); }, [history]);
   useEffect(() => {
     if (!plot.current) return undefined;
-    const observer = new ResizeObserver(entries => setWidth(Math.max(260, Math.round(entries[0].contentRect.width))));
+    const observer = new ResizeObserver(entries => setWidth(Math.max(112, Math.round(entries[0].contentRect.width))));
     observer.observe(plot.current); return () => observer.disconnect();
   }, []);
-  const selected = available.filter(item => chosen.includes(item.id)).slice(0, 5);
+  const hasPoints = item => item.points.some(point => chartNumber(point) !== null);
+  const totals = available.filter(item => item.kind === 'total').sort((a, b) => order.indexOf(a.category) - order.indexOf(b.category));
+  const defaults = totals.map(total => hasPoints(total) ? total.id : available.find(item =>
+    item.kind === 'account' && item.category === total.category && hasPoints(item))?.id || total.id);
+  const active = chosen ?? defaults;
+  const byId = new Map(available.map(item => [item.id, item]));
+  const selected = active.map(identifier => byId.get(identifier)).filter(Boolean);
   const index = Math.min(cursor ?? dates.length - 1, dates.length - 1);
   const recordLabels = history?.recordLabels;
   const geometry = lineGeometry(dates, selected, width, !!recordLabels);
-  const toggle = identifier => setChosen(current => current.includes(identifier) ? current.filter(item => item !== identifier) : current.length < 5 ? [...current, identifier] : current);
+  const toggle = identifier => setChosen(active.includes(identifier) ? active.filter(item => item !== identifier) :
+    selected.length < 5 ? [...selected.map(item => item.id), identifier] : active);
   const pointer = event => {
     if (!dates.length) return;
     const box = event.currentTarget.getBoundingClientRect();
@@ -70,17 +79,24 @@ export default function OverviewLineChart({ history, unit, published = false }) 
     event.preventDefault();
     setCursor(event.key === 'Home' ? 0 : event.key === 'End' ? dates.length - 1 : Math.max(0, Math.min(dates.length - 1, index + (event.key === 'ArrowLeft' ? -1 : 1))));
   };
-  const color = (item, position) => colors[item.segment][item.kind === 'total' ? (item.category === 'living-liability' ? 1 : 0) : (position % 4) + 1];
+  const color = item => colors[item.segment][item.kind === 'total' ? (item.category === 'living-liability' ? 1 : 0) : (active.indexOf(item.id) % 4) + 1];
+  const last = dates.length - 1, middle = Math.floor(last / 2);
+  const singleDate = dates[0] === dates[last];
+  const showMiddle = dates[middle] !== dates[0] && dates[middle] !== dates[last] &&
+    geometry.x(middle) - geometry.x(0) > 42 && geometry.x(last) - geometry.x(middle) > 42;
+  const axisDates = last < 0 ? [] : singleDate ? [middle] : [0, ...(showMiddle ? [middle] : []), last];
+  const source = earlier.length ? 'Earlier Living observations · monthly values at month end' :
+    published ? 'Published Living records · posted Investment cash' : 'Earlier Living observations · posted Investment cash';
   return <figure className="overview-chart overview-history-chart">
     <figcaption><h2>Account history</h2><Help label="Account history formulas">{selected.map(item => `${item.name} = ${item.formula}`).join(' · ') || 'Select an account'}</Help></figcaption>
     <div className="overview-chart-tools"><span>{unit}</span><details className="overview-account-picker">
       <summary>Accounts <span>{selected.length}</span></summary>
       <div className="overview-account-options"><p>Choose up to 5 lines</p>
-        <div className="overview-account-actions"><button type="button" onClick={() => setChosen(available.filter(item => item.kind === 'total').slice(0, 5).map(item => item.id))}>Totals</button>
+        <div className="overview-account-actions"><button type="button" onClick={() => setChosen(totals.map(item => item.id))}>Totals</button>
           <button type="button" onClick={() => setChosen([])}>Clear</button></div>
         {['total', 'account'].map(kind => <fieldset key={kind}><legend>{kind === 'total' ? 'Totals' : 'Accounts'}</legend>
           {available.filter(item => item.kind === kind).map(item => <label key={item.id} data-tone={item.segment} title={item.formula}>
-            <input type="checkbox" aria-label={`${item.name}${kind === 'total' ? ' · total' : ''}`} checked={chosen.includes(item.id)} disabled={!chosen.includes(item.id) && selected.length >= 5} onChange={() => toggle(item.id)}/>{item.name}{kind === 'total' ? ' · total' : ''}
+            <input type="checkbox" aria-label={`${item.name}${kind === 'total' ? ' · total' : ''}`} checked={active.includes(item.id)} disabled={!active.includes(item.id) && selected.length >= 5} onChange={() => toggle(item.id)}/>{item.name}{kind === 'total' ? ' · total' : ''}
           </label>)}</fieldset>)}
       </div>
     </details></div>
@@ -95,24 +111,25 @@ export default function OverviewLineChart({ history, unit, published = false }) 
         {dates.length > 0 && <>
           <line className="overview-history-cursor" x1={geometry.x(index)} x2={geometry.x(index)} y1={geometry.top} y2={geometry.bottom}/>
         </>}
-        {selected.map((item, position) => <g key={item.id} fill="none" stroke={color(item, position)} strokeWidth={item.kind === 'total' ? 2.5 : 1.8} strokeDasharray={position > 1 ? `${6 + position * 2} 4` : undefined}>
+        {selected.map((item, position) => <g key={item.id} fill="none" stroke={color(item)} strokeWidth={item.kind === 'total' ? 2.5 : 1.8} strokeDasharray={active.indexOf(item.id) > 1 ? `${6 + active.indexOf(item.id) * 2} 4` : undefined}>
           {geometry.paths[position].map((points, i) => points.includes(' ') ? <polyline key={i} points={points} vectorEffect="non-scaling-stroke"/> :
-            <circle key={i} cx={points.split(',')[0]} cy={points.split(',')[1]} r="3" fill={color(item, position)}/>)}
-          {item.points.length && chartNumber(item.points[index]) !== null && <circle cx={geometry.x(index)} cy={geometry.y(chartNumber(item.points[index]))} r={position === 0 ? 4 : 2.5} fill={color(item, position)}/>}
+            <circle key={i} cx={points.split(',')[0]} cy={points.split(',')[1]} r="3" fill={color(item)}/>)}
+          {item.points.length && chartNumber(item.points[index]) !== null && <circle cx={geometry.x(index)} cy={geometry.y(chartNumber(item.points[index]))} r={position === 0 ? 4 : 2.5} fill={color(item)}/>}
         </g>)}
       </svg>
       <div className="overview-history-labels">
         {geometry.ticks.map((tick, i) => <span className="overview-history-y" key={i} style={{top:tick.y,left:geometry.left - 8}}>{tick.label}</span>)}
-        {dates.length > 0 && [...new Set([0, Math.floor((dates.length - 1) / 2), dates.length - 1])].map(i =>
-          <span className="overview-history-x" key={i} data-edge={i === 0 ? 'start' : i === dates.length - 1 ? 'end' : 'middle'}
-            style={{left:geometry.x(i)}}>{dates[i].slice(5)}</span>)}
+        {axisDates.map(i =>
+          <span className="overview-history-x" key={i} data-edge={singleDate ? 'middle' : i === 0 ? 'start' : i === last ? 'end' : 'middle'}
+            style={{left:singleDate ? (geometry.left + geometry.right) / 2 : geometry.x(i)}}>{dates[i].slice(5)}</span>)}
       </div>
-      {!selected.length && <p className="overview-history-empty">Select accounts to compare.</p>}
+      {!selected.some(hasPoints) && <p className="overview-history-empty">{!selected.length && available.length ? 'Select accounts to compare.' : 'No recorded points for this selection.'}</p>}
     </div>
-    <div className="overview-history-date">{dates[index] || 'No dates'} <span>{recordLabels ? recordLabels[index] :
-      published ? 'Published Living records · Investment cash by day' : 'Living observations carried forward · Investment posted cash'}</span></div>
-    <div className="overview-history-legend" aria-live="polite">{selected.map((item, position) => <div key={item.id} data-tone={item.segment} title={`${item.name} = ${item.formula}`}>
-      <span><svg width="24" height="10" aria-hidden="true"><line x1="0" x2="24" y1="5" y2="5" stroke={color(item, position)} strokeWidth="2.5" strokeDasharray={position > 1 ? `${6 + position * 2} 4` : undefined}/></svg>{item.name}</span>
+    <div className="overview-history-date">{dates[index] ? <time dateTime={dates[index]}>{dates[index]}</time> : 'No dates'}
+      <span title={source}>{recordLabels?.[index] || source}</span></div>
+    <div className="overview-history-legend" aria-live="polite">{selected.map(item => <div key={item.id} data-tone={item.segment} title={`${item.name} = ${item.formula}`}>
+      <span><svg width="24" height="10" aria-hidden="true"><line x1="0" x2="24" y1="5" y2="5" stroke={color(item)} strokeWidth="2.5" strokeDasharray={active.indexOf(item.id) > 1 ? `${6 + active.indexOf(item.id) * 2} 4` : undefined}/></svg>
+        <span>{item.name}{earlier.includes(item.category) && <small>Earlier observations</small>}</span></span>
       <strong>{overviewAmount(item.points[index])}</strong>
     </div>)}</div>
   </figure>;

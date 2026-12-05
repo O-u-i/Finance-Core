@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
-import { Button, Dialog, Empty, Help, ListControls, Panel, RecordRow, Select, Status, Table } from './components.jsx';
+import { Button, Dialog, Empty, Help, ListControls, RecordRow, Select, Status, Table } from './components.jsx';
 import { orderedRecords } from './records.js';
-import { useLedgerRead } from './state.jsx';
 
 const pageSize = 10;
 const dateLabel = value => {
@@ -13,26 +12,9 @@ const newestFirst = (left, right) => (right.observedDate || right.month || '').l
   || (right.recordedAt || '').localeCompare(left.recordedAt || '')
   || ((left.id || '') === (right.id || '') ? 0 : (left.id || '') < (right.id || '') ? 1 : -1);
 
-export function EarlierLivingRecords({ fc }) {
-  const dated = useLedgerRead(fc, '/balance-records', fc.data);
-  const monthly = useLedgerRead(fc, '/monthly-observations', fc.data);
-  const accounts = fc.data.financialAccounts || [];
-  const monthlyBalances = monthly.data?.filter(item => item.kind === 'balance') || [];
-  return <div key={fc.workspace?.id}>
-    <p>These observations keep their original account, amount, date and confirmation status. Complete-record comparisons use the records published in Accounts &amp; balances.</p>
-    <Panel title="Earlier actual-date observations">
-      {dated.loading && <p role="status">Loading actual-date observations…</p>}
-      {dated.error && <p role="alert">{dated.error} <Button type="button" onClick={dated.reload}>Retry</Button></p>}
-      {dated.data && (dated.data.length ? <SnapshotHistory dated records={dated.data} accounts={accounts}/> :
-        <Empty>No earlier actual-date observations in this Vault.</Empty>)}
-    </Panel>
-    <Panel title="Earlier monthly observations">
-      {monthly.loading && <p role="status">Loading monthly observations…</p>}
-      {monthly.error && <p role="alert">{monthly.error} <Button type="button" onClick={monthly.reload}>Retry</Button></p>}
-      {monthly.data && (monthlyBalances.length ? <SnapshotHistory records={monthlyBalances} accounts={accounts}/> :
-        <Empty>No earlier monthly balance observations in this Vault.</Empty>)}
-    </Panel>
-  </div>;
+export function earlierBalanceDates({ earliestDate, lastDate }) {
+  const date = value => value?.length === 7 ? `${value} month-end` : value;
+  return earliestDate === lastDate ? date(lastDate) : `${date(earliestDate)} – ${date(lastDate)}`;
 }
 
 function Pager({ page, pages, onChange }) {

@@ -110,11 +110,11 @@ inclusive date range. Investment cash uses daily net movements in Period mode.
 Each currency has its own balances, plan, account history, shares and statistics.
 The account-history selector supports up to five lines with keyboard inspection.
 
-On schema 4, choose **Earlier records** to read the retained actual-date and
-monthly Living observations and run the original per-account Overview report.
-Use the period selector to revisit a historical month. The report uses each
-account's own observation dates and the current plan schedule. **Period** and
-**Record** use complete published Living records for balance comparisons.
+On schema 4, **Period** and **Record** show earlier per-account balances when a
+published record does not cover the measure. **Account history** and **Account
+shares** use the same fallback. The amounts retain their observation dates or
+months and show partial coverage where inputs are missing. **Record** keeps
+the same charts and disables the date controls; Currency still applies.
 
 In **Investment** or **Living**, select the up chevron at the bottom right to
 return to the header without leaving the current page. Select **Overview** there
@@ -124,6 +124,8 @@ Living assets include owned non-financial valuations where confirmed. Separate
 currency totals, actual observation dates, estimated period boundaries, sample
 variance and missing inputs are visible in **Data & calculations**. Sharpe and
 Treynor require return, risk-free rate and benchmark observations.
+The asset register shows the latest saved valuation through the selected month
+with its original month and confirmation status.
 
 ### Living and Investment reviews
 
@@ -136,8 +138,9 @@ become effective on the next Shanghai calendar day.
 cash-flow plans in **Record** and **Period** views. Set both warning percentages
 in **Warning thresholds**. A cash difference above the threshold opens the
 unplanned transaction dialog during balance validation. Use **Review cash
-transactions** in Monthly review to reconcile full statements.
-Choose **Earlier records** for the retained individual balances and monthly observations.
+transactions** in Monthly review to reconcile full statements. Earlier
+per-account balances are visible in both review modes. To browse individual
+observations and pending inputs, open **Living → Accounts & balances**.
 
 **Investment → Monthly review** reports the Investment ledger and ownership.
 **Review data checks** links to the agreed interest draft workflow and the
@@ -145,7 +148,8 @@ relevant ownership agreements.
 **Consolidated month close** retains the whole-Vault confirmation workflow,
 including its separate month-end inputs.
 
-[Calculation, data and upgrade design](docs/md/13-living-records-and-plan-history.md)
+[Calculation, data and upgrade design](docs/md/13-living-records-and-plan-history.md) ·
+[Backup-to-chart compatibility checks](docs/md/13-living-records-and-plan-history.md#backup-to-chart-checks)
 
 ## Private access from another PC
 
@@ -227,9 +231,9 @@ copy to use complete balance comparisons:
    restore copy**.
 3. After **Restored and validated** appears, select **Open upgraded Vault**.
    Confirm **Selected Vault ledger schema** is **4** in **Settings → About
-   Finance Core**. Open **Overview → Earlier records** and check the historical
-   balances and month-end readouts before entering new records. Previously
-   restored schema 4 Vaults can use this view directly.
+   Finance Core**. Check **Overview → Record** and select a historical month
+   in **Period**. Previously restored schema 4 Vaults show retained data through
+   the same views after the application update.
 
 Copying leaves the source unchanged and does not save a backup file or copy
 Workspace access grants. To return to the old Vault, select it under **Workspace**;

@@ -55,7 +55,7 @@ export function VaultUpgradeButton({ fc, file }) {
       {fc.busy && <p role="status">Preparing and restoring the copy…</p>}
       {restored ? <>
         <p className="notice success" role="status">Restored and validated <strong>{copy.displayName}</strong>. Review it before adding new records.</p>
-        <p>Open Overview → Earlier records to read retained Living observations. Published records appear in Living → Accounts &amp; balances.</p>
+        <p>Open Overview to review retained balances and valuations. For original observations, open Living → Accounts &amp; balances.</p>
         <Button primary type="button" disabled={fc.busy} onClick={() => {
           if (file) fc.clean('vault-restore');
           fc.switchWorkspace(copy.id, { keepPage: !file && fc.route.view === 'balances' });

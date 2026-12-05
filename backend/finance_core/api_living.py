@@ -167,7 +167,8 @@ def create_living_router() -> APIRouter:
     def compare_overview(request: Request, start: ObservedDate = Query(..., alias='from'),
                          end: ObservedDate = Query(..., alias='to'), basis: Basis = 'period'):
         return operation(request, lambda living: overview_comparison(date.fromisoformat(start), date.fromisoformat(end),
-                         basis, living.personal.snapshot.state(end[:7]), living.report_records(), living.plan_versions()))
+                         basis, living.personal.snapshot.state(end[:7]), living.report_records(), living.plan_versions(),
+                         living.personal.snapshot.observations()))
 
     @router.get('/reports/investment-monthly-summary', response_model=DataResponse[InvestmentReview], openapi_extra=extra)
     def investment_review(request: Request, month: Month = Query(...)):

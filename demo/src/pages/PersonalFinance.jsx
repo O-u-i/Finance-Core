@@ -9,11 +9,13 @@ const priorMonth = (month) => {
   const [year, number] = month.split('-').map(Number);
   return `${number === 1 ? year - 1 : year}-${String(number === 1 ? 12 : number - 1).padStart(2, '0')}`;
 };
-export const currentObservation = (fc, kind, subject, month) => {
+const activeObservations = (fc, kind, subject) => {
   const observations = fc.data.observations || [];
   const replaced = new Set(observations.map(item => item.supersedes).filter(Boolean));
-  return observations.find(item => !item.observedDate && item.kind === kind && item.subjectId === subject && item.month === month && !replaced.has(item.id));
+  return observations.filter(item => !item.observedDate && item.kind === kind && item.subjectId === subject && !replaced.has(item.id));
 };
+export const currentObservation = (fc, kind, subject, month) =>
+  activeObservations(fc, kind, subject).find(item => item.month === month);
 
 function Coverage({ report, fc, investment }) { return <ReportChecks report={report} investment={investment} fc={fc}
   accounts={fc?.data.financialAccounts} parties={fc?.data.parties} assets={fc?.data.assets}/>; }
@@ -55,7 +57,10 @@ function ValuationForm({ fc, asset, month, current, save }) {
 }
 
 function AssetCard({ fc, asset, month }) {
-  const current = currentObservation(fc, 'valuation', asset.id, month);
+  const savedValuation = activeObservations(fc, 'valuation', asset.id)
+    .filter(item => item.month <= month).sort((left, right) => right.month.localeCompare(left.month))[0];
+  const current = savedValuation?.month === month ? savedValuation : null;
+  const valuationStatus = savedValuation ? (savedValuation.confirmed ? 'Confirmed' : 'Pending') : 'No valuation';
   const [feedback, setFeedback] = useState(null), [layer, setLayer] = useState('');
   const owner = fc.data.parties?.find(party => party.id === asset.ownerPartyId)?.name || 'Unknown beneficiary';
   const disposalScope = `disposal:${asset.id}`;
@@ -69,12 +74,16 @@ function AssetCard({ fc, asset, month }) {
     if (result) setFeedback({ text: message });
     return result;
   };
-  return <><RecordRow className="asset-record" title={asset.name} meta={<>{asset.assetType} · Valuation {month}{asset.disposedMonth && <span> · Disposed {asset.disposedMonth}</span>}</>}
-    amount={current?.amount ?? 'Unknown'} currency={asset.currency} status={<Status state={asset.disposedMonth ? 'error' : current?.confirmed ? 'success' : 'warning'}>{asset.disposedMonth ? 'Disposed' : current?.confirmed ? 'Confirmed' : 'Pending'}</Status>}
+  return <><RecordRow className="asset-record" title={asset.name} meta={<>{asset.assetType} · {savedValuation ? `${current ? 'Valuation' : 'Last valuation'} ${savedValuation.month}` : month}{asset.disposedMonth && <span> · Disposed {asset.disposedMonth}</span>}</>}
+    amount={savedValuation?.amount ?? 'Unknown'} currency={asset.currency}
+    status={<Status state={asset.disposedMonth ? 'error' : savedValuation?.confirmed ? 'success' : 'warning'}>{asset.disposedMonth ? 'Disposed' : valuationStatus}</Status>}
     actions={<><Button disabled={fc.busy} onClick={() => setLayer('details')}>Details</Button>{(!asset.disposedMonth || month <= asset.disposedMonth) && <Button disabled={fc.busy || fc.readonly} onClick={() => setLayer('valuation')}>{current ? 'Edit valuation' : 'Record valuation'}</Button>}</>}/>
     {layer === 'details' && <Dialog title={asset.name} onClose={closeLayer}><div className="detail-context"><Status>Read only</Status></div>
       <dl className="record-details"><dt>Asset type</dt><dd>{asset.assetType}</dd><dt>Purchase date</dt><dd>{asset.purchasedDate}</dd><dt>Purchase cost</dt><dd>{asset.purchaseCost} {asset.currency}</dd><dt>Beneficiary</dt><dd>{owner}</dd><dt>Ownership share</dt><dd>{asset.ownershipShare}</dd>
-        <dt>Saved valuation · {month}</dt><dd>{current?.amount ?? 'Unknown'} {asset.currency} · {current?.confirmed ? 'Confirmed' : 'Pending'}</dd><dt>Source</dt><dd>{current?.source || 'Unknown'}</dd>{current?.note && <><dt>Valuation note</dt><dd className="note-text">{current.note}</dd></>}{asset.disposedMonth && <><dt>Disposal recorded</dt><dd>{asset.disposedMonth}</dd></>}
+        {!current && <><dt>Valuation · {month}</dt><dd>No saved valuation</dd></>}
+        {savedValuation && <><dt>Saved valuation · {savedValuation.month}</dt><dd>{savedValuation.amount} {asset.currency} · {valuationStatus}</dd>
+          <dt>Source</dt><dd>{savedValuation.source}</dd>{savedValuation.note && <><dt>Valuation note</dt><dd className="note-text">{savedValuation.note}</dd></>}</>}
+        {asset.disposedMonth && <><dt>Disposal recorded</dt><dd>{asset.disposedMonth}</dd></>}
       </dl>{asset.note && <div className="saved-note"><h3>Note</h3><p className="note-text">{asset.note}</p></div>}
       {!asset.disposedMonth && <Button disabled={fc.busy || fc.readonly} onClick={() => setLayer('disposal')}>Record disposal</Button>}
     </Dialog>}

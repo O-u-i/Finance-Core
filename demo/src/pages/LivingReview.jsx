@@ -1,11 +1,11 @@
 import React, { useState } from 'react';
 import { Button, Dialog, DialogError, Empty, Field, Panel, Select, Status, Table } from '../components.jsx';
 import { monthRange, selectedRecordedMonth, shanghaiDate } from '../navigation.js';
-import { EarlierLivingRecords } from '../SnapshotHistory.jsx';
+import { earlierBalanceDates } from '../SnapshotHistory.jsx';
 import { useLedgerRead } from '../state.jsx';
 import { cashFields, cashPayload, comparableCashAccounts, LivingCashFields } from './LivingCashFields.jsx';
 
-const basisOptions = [{ value: 'period', label: 'Period' }, { value: 'record', label: 'Record' }, { value: 'earlier', label: 'Earlier records' }];
+const basisOptions = [{ value: 'period', label: 'Period' }, { value: 'record', label: 'Record' }];
 const show = value => value ?? 'Unknown';
 const percent = value => value == null ? 'Unknown' : `${value}%`;
 const cashLabels = {
@@ -14,6 +14,13 @@ const cashLabels = {
   unreconciled: 'Cash evidence needs review',
   'no-plan-history': 'Cash reconciled · plan history incomplete',
 };
+
+function balanceBoundary(row, side) {
+  const earlier = row.earlier?.[side];
+  if (!earlier) return show(row[side]);
+  if (earlier.knownSubtotal == null) return 'Unknown';
+  return <>{earlier.knownSubtotal}{earlier.complete ? '' : ' · Partial'}<br/><small>{earlierBalanceDates(earlier)}</small></>;
+}
 
 export function LivingWarnings({ item }) {
   const { currency, wealthWarning, volatilityPercent, cash, thresholds } = item;
@@ -151,9 +158,9 @@ export function LivingMonthlyReview({ fc }) {
   const [basis, setBasis] = useState(fc.route.tab && fc.route.tab !== 'record' ? 'period' : 'record');
   const [range, setRange] = useState(() => monthRange(selectedRecordedMonth(fc.route)));
   const [window, setWindow] = useState(null);
-  const earlierMode = basis === 'earlier';
   const query = new URLSearchParams({ ...(basis === 'record' ? { from: today, to: today } : range), basis });
-  const read = useLedgerRead(fc, earlierMode ? null : `/reports/living-review?${query}`, fc.data);
+  const read = useLedgerRead(fc, `/reports/living-review?${query}`, fc.data);
+  const hasEarlier = read.data?.currencies.some(item => item.earlierLiving);
   return <>
     <Panel title="Living monthly review">
       <form className="overview-filters living-review-filters" onSubmit={event => {
@@ -170,9 +177,9 @@ export function LivingMonthlyReview({ fc }) {
       {read.error && <p role="alert">{read.error} <Button type="button" onClick={read.reload}>Retry</Button></p>}
       {read.data && <>
         <p>{basis === 'record' ? read.data.latestRecordDate ? `Latest complete record · ${read.data.latestRecordDate}` :
-          'Record two complete observations in Accounts & balances to compare them.' : `${read.data.startDate} through ${read.data.endDate}`}</p>
-        {!read.data.latestRecordDate && <div className="actions">
-          <Button type="button" onClick={() => setBasis('earlier')}>View earlier records</Button>
+          hasEarlier ? `Earlier observations through ${read.data.endDate}` : 'Record two complete observations in Accounts & balances to compare them.' :
+          `${read.data.startDate} through ${read.data.endDate}`}</p>
+        {!read.data.latestRecordDate && !hasEarlier && <div className="actions">
           <Button type="button" onClick={() => fc.navigate('balances', '', 'living')}>Open Accounts & balances</Button>
         </div>}
         <ThresholdForm key={read.data.latestThresholds.version} fc={fc} current={read.data.latestThresholds}/>
@@ -182,15 +189,21 @@ export function LivingMonthlyReview({ fc }) {
           return <article className="living-review-currency" key={currency}>
             <h3>{currency}</h3>
             <LivingWarnings item={item}/>
-            <p>Observed {show(wealth.startDate)} → {show(wealth.endDate)} · {({
+            {item.earlierLiving && wealth.closing == null ?
+              <p>Earlier balances use per-account dates or month ends. Published records are needed for net asset comparisons and cash reconciliation.</p> :
+              <p>Observed {show(wealth.startDate)} → {show(wealth.endDate)} · {({
               exact: 'Comparable records', estimated: 'Estimated boundaries', missing: 'Comparison unavailable', 'scope-changed': 'Account scope changed',
-            })[wealth.coverage]}</p>
+              })[wealth.coverage]}</p>}
             <Table controls={false} caption={`Observed balance changes in ${currency}`} rowKey="name" rows={[
-              { name: 'Living balance', ...item.balance }, { name: 'Liabilities', ...item.liabilities }, { name: 'Net assets', ...wealth },
+              { name: 'Living balance', ...item.balance, earlier: item.earlierLiving?.balance },
+              { name: 'Liabilities', ...item.liabilities, earlier: item.earlierLiving?.liabilities },
+              { name: 'Net assets', ...wealth },
             ]} columns={[
-              ['name', 'Measure'], ['opening', 'Opening', row => show(row.opening)], ['closing', 'Closing', row => show(row.closing)],
-              ['delta', 'Δ', row => show(row.delta)], ['count', 'Samples', row => row.statistics.count],
-              ['variance', `Sample variance (${currency}²)`, row => show(row.statistics.sampleVariance)],
+              ['name', 'Measure', row => row.earlier ? <>{row.name}<br/><small>Earlier observations</small></> : row.name],
+              ['opening', 'Opening', row => balanceBoundary(row, 'opening')], ['closing', 'Closing', row => balanceBoundary(row, 'closing')],
+              ['delta', 'Δ', row => show(row.earlier ? row.earlier.delta : row.delta)],
+              ['count', 'Samples', row => row.earlier ? '—' : row.statistics.count],
+              ['variance', `Sample variance (${currency}²)`, row => show(row.earlier ? null : row.statistics.sampleVariance)],
             ]}/>
             <small>Net asset change {percent(item.wealthPercent)} · volatility {percent(item.volatilityPercent)} · thresholds {thresholds.volatilityPercent}% volatility and {thresholds.cashErrorPercent}% cash error. Includes recorded balances and liabilities. Separate appraisals are tracked in Living assets.</small>
             <CashComparison item={item} fc={fc} open={setWindow}/>
@@ -198,7 +211,6 @@ export function LivingMonthlyReview({ fc }) {
         })}
       </>}
     </Panel>
-    {earlierMode && <EarlierLivingRecords fc={fc}/>}
     {window && <CashWindowDialog fc={fc} day={window} onClose={() => setWindow(null)}/>}
   </>;
 }

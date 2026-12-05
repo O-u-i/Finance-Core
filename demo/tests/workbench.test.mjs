@@ -220,13 +220,14 @@ test('shared date, month and file controls have English application-owned afford
   assert.doesNotMatch(render(components.Field,{label:'Journal date',type:'date',required:true}),/type="date"/);
 });
 
-test('Asset rows prioritize server valuation and status; Note and forms are secondary dialog content', async () => {
+test('Asset rows show confirmed valuations from the selected or latest eligible month', async () => {
   const { AssetsLiabilities } = await server.ssrLoadModule('/demo/src/pages/PersonalFinance.jsx');
-  const html = render(AssetsLiabilities, { fc: { route: { view: 'assets', tab: '2026-09', segment: 'living' }, data: {
+  const fc = { route: { view: 'assets', tab: '2026-09', segment: 'living' }, data: {
     parties: [{ id: 'owner', name: 'Synthetic owner' }], commodities: [{ code: 'CNY', kind: 'currency', status: 'active' }],
     assets: [{ id: 'bicycle', name: 'Synthetic bicycle', assetType: 'Bicycle', currency: 'CNY', purchasedDate: '2026-01-03', purchaseCost: '120', ownershipShare: '1', ownerPartyId: 'owner', note: 'Synthetic registry context' }],
     observations: [{ id: 'value', subjectId: 'bicycle', month: '2026-09', kind: 'valuation', amount: '90', currency: 'CNY', source: 'Synthetic valuation', note: 'Synthetic valuation context', confirmed: true }],
-  } } });
+  } };
+  const html = render(AssetsLiabilities, { fc });
   assert.match(html, /asset-record/);
   assert.match(html, />90<span class="record-currency">CNY/);
   assert.match(html, />Confirmed</);
@@ -235,6 +236,14 @@ test('Asset rows prioritize server valuation and status; Note and forms are seco
   assert.doesNotMatch(html, /As-of month \(balances are month-end observations\)/);
   assert.match(html, /Edit valuation/);
   assert.match(html, /Details/);
+  const forMonth = tab => render(AssetsLiabilities, { fc: { ...fc, route: { ...fc.route, tab } } });
+  const october = forMonth('2026-10');
+  assert.match(october, /Last valuation 2026-09/);
+  assert.match(october, />90<span class="record-currency">CNY/);
+  assert.match(october, />Confirmed</);
+  assert.match(october, /Record valuation/);
+  assert.doesNotMatch(october, /Edit valuation/);
+  assert.match(forMonth('2026-08'), />No valuation</);
 });
 
 test('Journal lists expose independent searchable date and description ordering', async () => {
@@ -298,6 +307,33 @@ test('Overview shows separate currencies, backend statistics and only the larges
   const usd = render(OverviewResults,{report,selectedCurrency:'USD'});
   assert.match(usd,/Summary in USD/);
   assert.doesNotMatch(usd,/9007199254740993|9,007,199,254,740,993|CNY|MYR/);
+  const earlier = {
+    opening: { ...emptyGroup, knownSubtotal:'12.25', earliestDate:'2026-08', lastDate:'2026-08' },
+    closing: { ...emptyGroup, knownSubtotal:'15.75', earliestDate:'2026-09-14', lastDate:'2026-09-14' },
+    delta:'3.5', formula:'Wallet + Savings',
+  };
+  const chartHistory = { dates: ['2026-08-31','2026-09-14'], earlierCategories:['living-balance'], series: [
+    {id:'living-balance:total',name:'Living balance',kind:'total',segment:'living',category:'living-balance',formula:'Earlier wallet',points:['12.25','15.75']},
+    {id:'living:earlier',name:'Earlier wallet',kind:'account',segment:'living',category:'living-balance',formula:'Earlier wallet',points:['12.25','15.75'],sharePercent:'100'},
+  ] };
+  for (const basis of ['record', 'period']) {
+    const legacy = render(OverviewResults, { report: { ...report, basis, currencies: [{
+      ...report.currencies[0], chartHistory, earlierLiving: { balance:earlier },
+      earlierTotalAssets: { knownSubtotal:'65.75', complete:true, missingValuations:0, valuationMonths:['2026-08'] },
+    }] } });
+    assert.match(legacy, /15\.75/);
+    assert.match(legacy, /65\.75/);
+    assert.match(legacy, /Earlier observations · 2026-09-14/);
+    assert.match(legacy, /\+3\.5<\/span><span class="overview-delta-basis">from 2026-08 month-end/);
+    assert.match(legacy, /Account history formulas: Living balance = Earlier wallet/);
+    assert.match(legacy, /Earlier wallet: 100 %/);
+    assert.match(legacy, /<polyline/);
+  }
+  const missing = render(OverviewResults, {report:{...report,basis:'record',currencies:[report.currencies[0]]},
+    currencyCodes:['CNY', 'USD'], selectedCurrency:'USD'});
+  assert.match(missing, /Charts in USD/);
+  assert.doesNotMatch(missing, /CNY|undefined scheduled/);
+  assert.equal((missing.match(/<figure class="overview-chart/g) || []).length, 4);
   assert.deepEqual(monthRange('2024-02'),{from:'2024-02-01',to:'2024-02-29'});
   assert.deepEqual(monthRange('1900-02'),{from:'1900-02-01',to:'1900-02-28'});
 });
@@ -318,16 +354,20 @@ test('schema 3 exposes Record and Period and offers an upgrade instead of single
   assert.doesNotMatch(balances, /Record an individual observation/);
 });
 
-test('schema 4 exposes the retained observations in Overview and Living review', async () => {
+test('schema 4 compares retained observations without an Earlier records mode', async () => {
   const { default: Overview } = await server.ssrLoadModule('/demo/src/pages/Overview.jsx');
   const { LivingMonthlyReview } = await server.ssrLoadModule('/demo/src/pages/LivingReview.jsx');
-  const { EarlierLivingRecords } = await server.ssrLoadModule('/demo/src/SnapshotHistory.jsx');
-  const fc = { route: {}, workspace: { id: 'fixture' }, data: { ledgerHealth: { ledgerSchemaVersion: 4 } } };
-  assert.match(render(Overview, { fc }), /aria-pressed="false">Earlier records<\/button>/);
-  assert.match(render(LivingMonthlyReview, { fc }), /value="earlier">Earlier records<\/option>/);
-  const history = render(EarlierLivingRecords, { fc });
+  const { RecordedBalances } = await server.ssrLoadModule('/demo/src/pages/RecordedBalances.jsx');
+  const observation = { id:'balance', subjectId:'wallet', month:'2026-08', kind:'balance', currency:'CNY', amount:'15.75', confirmed:true };
+  const fc = { route: {}, workspace: { id: 'fixture' }, data: {
+    ledgerHealth: { ledgerSchemaVersion: 4 }, observations: [observation],
+    balanceRecords: [{ ...observation, id:'dated-balance', observedDate:'2026-08-31' }],
+  } };
+  assert.doesNotMatch(render(Overview, { fc }), />Earlier records<\/button>/);
+  assert.doesNotMatch(render(LivingMonthlyReview, { fc }), /value="earlier"/);
+  const history = render(RecordedBalances, { fc });
   assert.match(history, /Earlier actual-date observations/);
-  assert.match(history, /Earlier monthly observations/);
+  assert.match(history, /Retained monthly observations/);
 });
 
 test('Overview account lines keep null gaps, exact labels and finite geometry on every sign case', async () => {
@@ -370,6 +410,8 @@ test('Overview chart keeps negative, missing and extreme amounts finite and sele
   assert.equal(overviewAmount('0.00',true),'0.00');
   assert.equal(overviewAmount('1.00',true),'+1.00');
   assert.equal(overviewAmount(null),'—');
+  const empty = render(Chart, {title:'Unrecorded',unit:'USD',rows:[{label:'Missing',amount:' '}]});
+  assert.doesNotMatch(empty, /class="overview-mark"/);
 });
 
 test('review account cards retain exact balances, unknown states and independent currencies', async () => {

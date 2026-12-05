@@ -7,17 +7,17 @@ import pytest
 
 from finance_core import personal_finance, personal_finance_snapshot, schema_migration
 from finance_core.database import connect, transaction
-from finance_core.debt_repayments import TABLE
+from finance_core.debt_repayments import TABLE, create_table
 from finance_core.ledger_backup import FULL_FORMAT_BY_SCHEMA
 from finance_core.ledger_repository import LedgerRepository
 from finance_core.registry import VaultManager
 from test_debt_repayments import ARRANGEMENTS, confirm, debt_foundation, draft as debt_draft
-from test_living_package import configure, ok, plan
+from test_living_package import complete, configure, ok, plan
 from test_personal_finance import MONTH, draft, observe, seed_personal, totals
 from test_v2 import client, create_and_post
 
 
-def provision_schema_three(manager, workspace_id):
+def provision_schema_three(manager, workspace_id, *, debt_extension=False):
     path = manager.path_for(workspace_id)
     path.parent.mkdir(parents=True)
     connection = sqlite3.connect(path, isolation_level=None)
@@ -30,6 +30,8 @@ def provision_schema_three(manager, workspace_id):
         connection.execute("INSERT INTO account_options VALUES('Fixture precision',9007199254740993)")
         with transaction(connection):
             schema_migration.upgrade(connection)
+            if debt_extension:
+                create_table(connection)
     finally:
         connection.close()
 
@@ -87,11 +89,15 @@ def test_schema_three_backup_download_restores_without_js_numeric_round_trip(tmp
         assert ok(api.get('/api/v2/vault-backup'))['sha256'] == original['sha256']
 
 
-def test_schema_three_living_history_is_readable_after_restore_to_current_schema(tmp_path, monkeypatch):
+@pytest.mark.parametrize('format_version', [3, 4])
+def test_schema_three_living_history_is_readable_after_restore_to_current_schema(tmp_path, monkeypatch, format_version):
+    def provision(manager, workspace_id):
+        provision_schema_three(manager, workspace_id, debt_extension=format_version == 4)
+
     with client(tmp_path) as api:
         destination = api.prefix
         with monkeypatch.context() as scope:
-            scope.setattr(VaultManager, 'provision', provision_schema_three)
+            scope.setattr(VaultManager, 'provision', provision)
             source = ok(api.post('/api/v3/workspaces', json={'displayName': 'Earlier records', 'kind': 'sandbox'}), 201)
         api.prefix = '/api/v3/workspaces/' + source['id']
         configure(api)
@@ -99,9 +105,18 @@ def test_schema_three_living_history_is_readable_after_restore_to_current_schema
             ok(api.post('/api/v2/balance-records', json={'id': identity, 'subjectId': 'wallet', 'observedDate': day,
                'currency': 'CNY', 'amount': amount, 'source': 'Synthetic dated statement', 'confirmed': True}), 201)
         observe(api, 'wallet', MONTH, 'balance', '14')
+        observe(api, 'loan', '2026-07', 'balance', '11')
+        observe(api, 'loan', MONTH, 'balance', '9')
+        observe(api, 'loan', '2026-09', 'balance', '999', confirmed=False)
+        observe(api, 'loan', '2026-10', 'balance', '2')
         ok(api.post('/api/v2/non-financial-assets', json={'id': 'fixture-asset', 'name': 'Fixture asset', 'assetType': 'vehicle',
               'currency': 'CNY', 'purchasedDate': '2026-07-01', 'purchaseCost': '100', 'ownerPartyId': 'owner'}), 201)
         observe(api, 'fixture-asset', MONTH, 'valuation', '50')
+        create_and_post(api, {'id': 'funding', 'date': '2026-08-31', 'description': 'Fixture funding',
+                              'balancingCommodityCode': 'CNY', 'postings': [
+                                  {'id': 'funding-1', 'accountId': 'pool', 'side': 'debit', 'units': '100', 'commodityCode': 'CNY'},
+                                  {'id': 'funding-2', 'accountId': 'capital', 'side': 'credit', 'units': '100', 'commodityCode': 'CNY'},
+                              ]})
         window = 'from=2026-08-01&to=2026-08-31'
         prior_paths = ['/balance-records', '/monthly-observations', '/reports/overview?' + window,
                        '/reports/living-recorded-balances?month=2026-08']
@@ -110,14 +125,80 @@ def test_schema_three_living_history_is_readable_after_restore_to_current_schema
         assert living['balance']['knownSubtotal'] == '15.75'
         assert living['balance']['lastChange'] == '3.5'
         assert living['totalAssets']['knownSubtotal'] == '65.75'
-        assert [item['amount'] for item in prior['/monthly-observations']] == ['14', '50']
+        assert {item['amount'] for item in prior['/monthly-observations']} == {'14', '11', '9', '999', '2', '50'}
         backup = ok(api.get('/api/v2/vault-backup'))
-        assert backup['schemaVersion'] == 3
+        assert (backup['schemaVersion'], backup['formatVersion']) == (3, format_version)
         ok(api.post(destination + '/vault-backup/restore', json=backup), 201)
         assert {path: ok(api.get(destination + path)) for path in prior_paths} == prior
         assert ok(api.get(destination + '/living-records')) == []
-        review = ok(api.get(destination + '/reports/living-review?' + window))['currencies'][0]
-        assert review['balance']['closing'] is None and review['cash']['status'] == 'incomplete'
+
+        def report(name, basis, start, end):
+            result = ok(api.get(f'{destination}/reports/{name}?from={start}&to={end}&basis={basis}'))
+            return next(row for row in result['currencies'] if row['currency'] == 'CNY')
+
+        for basis in ('period', 'record'):
+            overview = report('overview-comparison', basis, '2026-08-11', '2026-08-31')
+            review = report('living-review', basis, '2026-08-11', '2026-08-31')
+            assert overview['earlierLiving'] == review['earlierLiving']
+            earlier = review['earlierLiving']
+            assert earlier['balance']['opening']['knownSubtotal'] == '12.25'
+            assert earlier['balance']['closing']['knownSubtotal'] == living['balance']['knownSubtotal']
+            assert earlier['balance']['closing']['lastDate'] == '2026-08-31'
+            assert earlier['balance']['delta'] == living['balance']['lastChange']
+            assert earlier['liabilities']['opening']['lastDate'] == '2026-07'
+            assert earlier['liabilities']['closing']['lastDate'] == '2026-08'
+            assert earlier['liabilities']['closing']['knownSubtotal'] == '9'
+            assert earlier['liabilities']['delta'] == '-2'
+            assert overview['earlierTotalAssets'] == living['totalAssets']
+            assert review['balance']['closing'] is None and review['cash']['status'] == 'incomplete'
+            assert review['cash']['actualInflow'] is None and review['cash']['actualOutflow'] is None
+            assert review['wealthPlanGap'] is None
+            chart = overview['chartHistory']
+            assert chart['earlierCategories'] == ['living-balance', 'living-liability']
+            plotted = {row['id']: row for row in chart['series']}
+            if basis == 'record':
+                assert chart['dates'] == ['2026-07-31', '2026-08-10', '2026-08-31', '2026-08-31']
+                assert chart['recordLabels'][-2:] == ['Investment · Fixture funding', 'Day end']
+                assert plotted['living-balance:total']['points'][-3:] == ['12.25', '12.25', '15.75']
+                assert plotted['living-liability:total']['points'][-3:] == ['11', '11', '9']
+                assert plotted['investment-cash:total']['points'][-2:] == ['100', '100']
+            else:
+                assert chart['dates'] == ['2026-08-10', '2026-08-31']
+                assert plotted['living-balance:total']['points'] == ['12.25', '15.75']
+                assert plotted['living-liability:total']['points'] == ['11', '9']
+            assert plotted['living:wallet']['sharePercent'] == '100'
+            assert all(row['segment'] != 'living' for row in overview['history']['series'])
+            assert overview['movement']['balance']['statistics']['count'] == 0
+
+        too_early = report('living-review', 'period', '2026-07-01', '2026-07-30')
+        assert too_early['earlierLiving'] is None
+        pending = report('living-review', 'period', '2026-09-01', '2026-09-30')['earlierLiving']
+        assert pending['liabilities']['opening']['knownSubtotal'] == '9'
+        assert pending['liabilities']['closing']['knownSubtotal'] is None
+        assert pending['liabilities']['delta'] is None and pending['balance']['delta'] is None
+        gap = report('overview-comparison', 'period', '2026-09-01', '2026-09-30')['chartHistory']
+        debt = next(row for row in gap['series'] if row['id'] == 'living-liability:total')
+        assert debt['points'] == ['9', None]
+        restored = ok(api.get(destination + '/vault-backup'))
+        assert {table: restored['payload'][table] for table in backup['payload']} == backup['payload']
+        assert ok(api.get('/api/v2/vault-backup'))['sha256'] == backup['sha256']
+
+        api.prefix = destination
+        complete(api, '2026-09-03', '70')
+        after = report('overview-comparison', 'record', '2026-09-03', '2026-09-03')
+        assert after['earlierLiving'] is None
+        assert after['chartHistory'] is None
+        assert after['living']['balance']['knownSubtotal'] == '70'
+        assert after['movement']['balance']['delta'] is None
+        earlier_period = report('overview-comparison', 'period', '2026-08-11', '2026-08-31')
+        assert earlier_period['earlierLiving']['balance']['closing']['knownSubtotal'] == '15.75'
+        later_period = report('overview-comparison', 'period', '2026-10-01', '2026-10-31')
+        assert later_period['earlierLiving']['balance'] is None
+        assert later_period['earlierLiving']['liabilities']['closing']['knownSubtotal'] == '2'
+        chart = later_period['chartHistory']
+        assert chart['earlierCategories'] == ['living-liability']
+        values = {row['id']: row['points'][-1] for row in chart['series']}
+        assert values['living-balance:total'] == '70' and values['living-liability:total'] == '2'
 
 
 def test_unmapped_future_ledger_schema_cannot_export_or_restore_an_old_format():

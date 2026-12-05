@@ -10,7 +10,9 @@ Each Vault begins its CF plan at v1. Open **Cash-flow plans → View version his
 
 ## Comparison rules
 
-**Overview → View by** shows **Period** and **Record**. On an older Vault, **Record** explains how to create a compatible copy. On schema 4, **Earlier records** runs the original per-account report for the selected period and lists retained actual-date and monthly observations. **Living → Monthly review → Earlier records** shows the same history. An earlier monthly balance keeps its month and confirmation status. Actual-date records keep their own observation dates. The original report uses the current plan schedule.
+**Overview** and **Living → Monthly review** show earlier per-account readouts in **Period** and **Record** when published Living records do not cover the measure. Each readout shows the dates or months of its confirmed inputs. A partial subtotal covers only the available confirmed accounts. A per-account change requires complete boundaries with the same account set. Record uses each account's latest and prior observations. Period uses observations through the selected end and before the start, with at least one confirmed observation in the selected period for a change. Earlier monthly observations enter the readout at month end and keep their month label. Published-record statistics and cash reconciliation use complete same-date records. The two report endpoints expose the earlier readouts in `earlierLiving`.
+
+Overview uses the same four charts in both modes. **Record** leaves the Period date controls visible and disabled while Currency remains selectable. Account history and Account shares use `chartHistory` when present and otherwise use `history`. The server selects the source separately for balance and liabilities; an earlier line is not joined to a published line. Pending points stay gaps, and earlier balances never become published samples or verified cash movements. For individual observations, including pending balances, open **Living → Accounts & balances**. In a Vault below schema 4, **Record** explains how to create a compatible copy.
 
 | Basis | Balance change | Variance samples |
 | --- | --- | --- |
@@ -57,10 +59,59 @@ New Vaults start with ledger schema 4. The Registry stays at schema 1. Existing 
 1. From the upgrade notice or **Settings → Export & backup**, choose **Create schema 4 copy**, name the copy and confirm **Create and restore copy**. FC validates and restores the source backup into a new Vault. This does not change the source, save a backup file, or copy registry-level access grants. Select **Open upgraded Vault** when the restore finishes.
 2. For a separate file, choose **Prepare full Vault backup** and then **Download Vault backup**. Check your browser's Downloads. Select the unedited file under **Restore an empty ledger** and choose **Restore into a new Vault**. To reuse an empty Vault you have already selected, expand **Use the selected Vault instead**. New downloads contain the backup document itself. The app can also extract it from an earlier API envelope without changing the hashed JSON. The backend can restore an older browser download with lossless number formatting changes only when the reconstructed payload matches its original SHA-256. If the check still fails, download a fresh backup instead of editing the file.
 3. To preserve a full schema 2 or 3 SQLite source through an offline file copy, use `python -m finance_core.schema_migration <source>` in the FC backend environment for a dry run. A file upgrade takes a new `--target`, `--writers-stopped` and `--approval REAL_DATA_MIGRATION_APPROVED`. Keep the source and review the receipt before selecting the upgraded copy.
-4. In the new Vault, check the plans, registered accounts, **Overview → Earlier records** and month-end reports before adding records. Publish complete records for dates you can verify to enable complete-record comparisons. Export a format 5 backup after verification. Keep the original Vault for rollback. Records entered after switching stay in the schema 4 Vault.
+4. In the new Vault, check the plans, registered accounts, **Overview → Record**, a historical **Period**, and month-end reports before adding records. Publish complete records for dates you can verify to enable complete-record comparisons. Export a format 5 backup after verification. Keep the original Vault for rollback. Records entered after switching stay in the schema 4 Vault.
+
+### Backup-to-chart checks
+
+Run from the repository root with the normal development environment:
+
+```powershell
+npm.cmd run test:compat
+npm.cmd run check:versions
+npm.cmd run check:release
+```
+
+`test:compat` uses synthetic Vaults in a fresh ignored `.tmp/backup-compat-*`
+directory. It restores pinned schema 3 sources
+(formats 3 and 4) and a pinned schema 4 source (format 5) into the current
+schema, then checks the restored data through the owner API and chart rendering
+through the UI tests. It does not open an active Vault.
+
+When a chart is blank or disagrees with a restored amount, follow the first
+failing step in this order, using a synthetic or explicitly approved copy:
+
+1. **Restore:** verify the selected Workspace and the ledger schema, backup
+   format and original SHA-256. Restore to a new empty Vault through FC.
+   Compare the retained dated balances, monthly observations and confirmed
+   valuation months; also check plan versions, published revisions and pending
+   drafts when present. Failed restores must leave the target unchanged.
+2. **Read:** for the same Workspace, currency and dates, compare
+   `balance-records` and `monthly-observations` with the owner-session
+   `reports/living-review` and `reports/overview-comparison` responses.
+   `earlierLiving` carries earlier boundaries; `movement` and `history` keep
+   published-record semantics. Check the plan's effective dates before treating
+   an uncovered plan as zero, and the saved valuation month before treating an
+   asset as pending. Never use purchase cost as a valuation.
+3. **Plot:** use `chartHistory` if present, otherwise `history`. Check that
+   each `series[].points` (and `recordLabels` when present) aligns with `dates`.
+   Look for exact decimal strings, `null` gaps and one point per same-day
+   Investment entry in Record mode. Month-only inputs enter at month end;
+   `earlierCategories` identifies which Living lines use earlier observations.
+   If a restored balance has `earlierLiving` but no `chartHistory`, check the
+   running backend's OpenAPI for `ComparisonCurrency.chartHistory`. The app
+   version label alone cannot tell whether the right backend code is running.
+4. **Render:** in the isolated app, select an earlier Period, then switch to
+   Record and back. The filters and four chart frames should stay in place,
+   the date controls should disable only in Record, and omitted values should
+   stay missing. Open Currency near the right edge and try arrow keys, Enter,
+   and Escape. Check **Living → Monthly review**, the individual balances and
+   the asset register with the restored Vault still selected.
 
 ### Next ledger schema
 
-Before enabling schema 5, register its explicit full-backup format and update the supported restore paths. Keep each historical format and its source table shape readable. FC rejects backup and restore for a ledger schema without a registered format.
-
-Run the restore regressions with schema 3 formats 3 and 4 and a pinned schema 4 format 5 backup against the new schema. Compare historical balances, valuation dates, reports, plan versions, published revisions and pending drafts before and after restore. Verify rejected restores leave the destination empty and the original Vault can still be used for rollback. Run the release version check after the compatibility tests.
+Before enabling schema 5, register its explicit full-backup format and add its
+restore path without replacing the schema 3/4 source shapes. An unmapped ledger
+schema must reject backup and restore. Run the compatibility checks above
+against the new target, including digest rejection, old-source readback,
+published-record priority and the browser checks. Keep the source usable for
+rollback and do not ship the upgrade until old data is visible in the new UI.

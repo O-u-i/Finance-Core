@@ -7,6 +7,7 @@ from uuid import uuid4
 
 from finance_core import plan_history
 from finance_core.database import transaction
+from finance_core.earlier_living import earlier_living
 from finance_core.living_review import (
     DEFAULT_THRESHOLDS, cash_mismatches, cash_scope, check_transactions, living_review, scope_accounts,
 )
@@ -385,8 +386,13 @@ class LivingRepository:
             explained = closing.get('balanceExplanations')
             if explained and explained['openingRecordId'] == opening['id'] and closing['observedDate'] <= end.isoformat():
                 invalid[closing['id']] = self._invalid_investment_transfers(explained['adjustments'])
-        return living_review(start, end, basis, records, self.scope(end), reviews, invalid,
-                             self.plan_versions(), self.thresholds())
+        state = {'settings': self.personal.settings(), 'accounts': self.personal.accounts(), 'assets': self.personal.assets(),
+                 'commodities': rows(self.connection, 'commodities_v2')}
+        owner = (state['settings'] or {}).get('reportingPartyId')
+        scope = scope_accounts(state['accounts'], state['assets'], owner, end)
+        earlier = earlier_living(start, end, basis, state, self.personal.snapshot.observations())
+        return living_review(start, end, basis, records, scope, reviews, invalid,
+                             self.plan_versions(), self.thresholds(), earlier=earlier)
 
     def report_records(self) -> list[dict]:
         return [item for item in self.records() if item['ownerPartyId'] == self._owner()]

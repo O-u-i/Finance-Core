@@ -9,6 +9,7 @@ from finance_core import ledger_repository, plan_history, schema_migration
 from finance_core.database import connect, transaction
 from finance_core.ledger_repository import LedgerRepository
 from finance_core.models_v2 import MonthlyPlanV2
+from finance_core.registry import VaultManager
 from test_v2 import client, create_and_post
 
 
@@ -199,9 +200,33 @@ def test_versions_restore_as_next_number_without_replacing_history(tmp_path, clo
         assert ok(api.get(history + '/6'))['plans'][0]['amount'] == '1300'
 
 
-def test_complete_records_period_cash_validation_threshold_and_restore(tmp_path, clock):
+def provision_schema_four(manager, workspace_id):
+    """Build the historical source independently of the default destination schema."""
+    path = manager.path_for(workspace_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    connection = sqlite3.connect(path, isolation_level=None)
+    connection.row_factory = sqlite3.Row
+    try:
+        connection.execute('PRAGMA foreign_keys=ON')
+        schema = Path(schema_migration.__file__).with_name('schema.sql')
+        connection.executescript(schema.read_text(encoding='utf-8'))
+        with transaction(connection):
+            schema_migration.upgrade(connection)
+            schema_migration.apply_schema(connection, schema.with_name('schema_v4.sql'))
+            connection.execute('INSERT INTO schema_migrations VALUES (4, ?, ?)', (
+                'living-records-and-cf-plan-history', schema_migration.datetime.now(timezone.utc).isoformat()))
+    finally:
+        connection.close()
+
+
+def test_complete_records_period_cash_validation_threshold_and_restore(tmp_path, clock, monkeypatch):
     september, last = '2026-09-30', '2026-10-31'
     with client(tmp_path) as api:
+        destination = api.prefix
+        with monkeypatch.context() as scope:
+            scope.setattr(VaultManager, 'provision', provision_schema_four)
+            source = ok(api.post('/api/v3/workspaces', json={'displayName': 'Fixture schema 4', 'kind': 'sandbox'}), 201)
+        api.prefix = '/api/v3/workspaces/' + source['id']
         configure(api)
         ok(api.post('/api/v2/cf-plans?expectedVersion=1', json=plan()), 201)
         clock.instant = clock.instant.replace(month=11, day=1)
@@ -260,16 +285,20 @@ def test_complete_records_period_cash_validation_threshold_and_restore(tmp_path,
         assert (backup['schemaVersion'], backup['formatVersion']) == (4, 5)
         prior = {path: ok(api.get(path)) for path in (
             '/api/v2/living-records', '/api/v2/cf-plan-versions', '/api/v2/living-record-drafts/2026-11-01',
-            f'/api/v2/reports/living-review?from={last}&to={last}&basis=record', cash_endpoint)}
-        target = ok(api.post('/api/v3/workspaces', json={'displayName': 'Fixture restore', 'kind': 'sandbox'}), 201)
-        api.prefix = '/api/v3/workspaces/' + target['id']
+            f'/api/v2/reports/living-review?from={last}&to={last}&basis=record',
+            f'/api/v2/reports/overview-comparison?from={last}&to={last}&basis=record',
+            f'/api/v2/reports/overview-comparison?from=2026-10-01&to={last}&basis=period', cash_endpoint)}
+        api.prefix = destination
         malformed = deepcopy(backup)
         malformed['payload']['living_records_v4'][-1]['revision'] = 99
         malformed['sha256'] = schema_migration.fingerprint(malformed['payload'])
         assert api.post('/api/v2/vault-backup/restore', json=malformed).status_code == 422
         assert ok(api.get('/api/v2/living-records')) == []
         ok(api.post('/api/v2/vault-backup/restore', json=backup), 201)
-        assert ok(api.get('/api/v2/vault-backup'))['sha256'] == backup['sha256']
+        restored = ok(api.get('/api/v2/vault-backup'))
+        assert restored['schemaVersion'] == schema_migration.CURRENT_SCHEMA
+        restored_source_tables = {table: restored['payload'][table] for table in backup['payload']}
+        assert schema_migration.fingerprint(restored_source_tables) == backup['sha256']
         assert {path: ok(api.get(path)) for path in prior} == prior
 
 

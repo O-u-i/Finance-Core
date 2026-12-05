@@ -13,7 +13,8 @@
     "check:versions": "uv run --offline --no-sync --project backend --cache-dir .tmp/uv-cache python -m finance_core.version_check",
     "check:release": "uv run --offline --no-sync --project backend --cache-dir .tmp/uv-cache python -m finance_core.release_artifact --check",
     "build:release": "uv run --offline --no-sync --project backend --cache-dir .tmp/uv-cache python -m finance_core.release_artifact",
-    "test:ui": "node --test demo/tests/*.test.mjs"
+    "test:ui": "node --test demo/tests/*.test.mjs",
+    "test:compat": "node tools/test_backup_chart.mjs"
   },
   "devDependencies": {
     "concurrently": "^10.0.4",

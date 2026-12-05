@@ -21,7 +21,8 @@ def account_history(start: date, end: date, currency: str, living: list, balance
         rows = sorted((item for item in balances if item['subjectId'] == account['id'] and item['currency'] == currency),
                       key=balance_order)
         records[account['id']] = rows
-        dates.update(item['observedDate'] for item in rows if start.isoformat() <= item['observedDate'])
+        if cash_records is None:
+            dates.update(item['observedDate'] for item in rows if start.isoformat() <= item['observedDate'])
     cash_accounts = [item for item in state['accounts'] if item['segment'] == 'investment' and item['type'] == 'asset'
                      and item['subtype'].strip().casefold() == 'cash' and currency in item['allowedCommodityCodes']]
     events = {item['id']: [] for item in cash_accounts}
@@ -52,8 +53,9 @@ def account_history(start: date, end: date, currency: str, living: list, balance
     for account, _, _ in living:
         points, cursor, current = [], 0, None
         rows = records[account['id']]
-        for day in dates:
-            while cursor < len(rows) and rows[cursor]['observedDate'] <= day:
+        for day, _, entry_id in points_by_key:
+            while cursor < len(rows) and (rows[cursor]['observedDate'] < day or (
+                    rows[cursor]['observedDate'] == day and not entry_id)):
                 current = rows[cursor]
                 cursor += 1
             known = (current and current['confirmed'] and account.get('classificationConfirmed', True)

@@ -64,29 +64,13 @@ def total_assets(currency: str, balance: dict, assets: list, state: dict, end: d
             'missingValuations': missing, 'valuationMonths': sorted(set(months))}
 
 
-def overview(start: date, end: date, state: dict, balances: list[dict], plans: list) -> dict:
-    if start > end:
-        raise ValueError('Start date must not be after end date.')
-    months = list(months_between(start, end))
-    plan_names = {item.id: item.name for item in plans}
-    start_text, end_text = start.isoformat(), end.isoformat()
+def living_inputs(end: date, state: dict, balances: list[dict]) -> tuple:
+    end_text = end.isoformat()
     currencies = {item['code'] for item in state['commodities'] if item['kind'] == 'currency'}
     rows = defaultdict(lambda: {
-        'planInflow': Decimal(0), 'planOutflow': Decimal(0), 'planCount': 0,
-        'livingRecords': [], 'livingAccounts': [], 'investmentRecords': [],
+        'livingAccounts': [],
         'unresolvedEnded': {'asset': 0, 'liability': 0},
-        'planInflowTitles': [], 'planOutflowTitles': [],
     })
-
-    for month in months:
-        for item in monthly_plan_report(plans, month)['occurrences']:
-            if start_text <= item['dueDate'] <= end_text:
-                row = rows[item['currency']]
-                key = 'planInflow' if item['kind'] == 'income' else 'planOutflow'
-                row[key] = decimal_add(row[key], Decimal(item['amount']))
-                row[key + 'Titles'].append(plan_names[item['planId']])
-                row['planCount'] += 1
-
     replaced = {item['supersedes'] for item in balances if item.get('supersedes')}
     valid_balances = [item for item in balances if item['id'] not in replaced and item.get('observedDate')
                       and item['observedDate'] <= end_text]
@@ -121,6 +105,35 @@ def overview(start: date, end: date, state: dict, balances: list[dict], plans: l
             latest = records[-1] if records else None
             previous = records[-2] if len(records) > 1 else None
             rows[currency]['livingAccounts'].append((account, latest, previous))
+    return rows, valid_balances, active_assets, linked
+
+
+def overview(start: date, end: date, state: dict, balances: list[dict], plans: list) -> dict:
+    if start > end:
+        raise ValueError('Start date must not be after end date.')
+    months = list(months_between(start, end))
+    plan_names = {item.id: item.name for item in plans}
+    start_text, end_text = start.isoformat(), end.isoformat()
+    currencies = {item['code'] for item in state['commodities'] if item['kind'] == 'currency'}
+    accounts = {item['id']: item for item in state['accounts']}
+    owner = (state.get('settings') or {}).get('reportingPartyId')
+    living_rows, valid_balances, active_assets, linked = living_inputs(end, state, balances)
+    rows = defaultdict(lambda: {
+        'planInflow': Decimal(0), 'planOutflow': Decimal(0), 'planCount': 0,
+        'livingRecords': [], 'livingAccounts': [], 'investmentRecords': [],
+        'unresolvedEnded': {'asset': 0, 'liability': 0},
+        'planInflowTitles': [], 'planOutflowTitles': [],
+    })
+    for currency, readout in living_rows.items():
+        rows[currency].update(readout)
+    for month in months:
+        for item in monthly_plan_report(plans, month)['occurrences']:
+            if start_text <= item['dueDate'] <= end_text:
+                row = rows[item['currency']]
+                key = 'planInflow' if item['kind'] == 'income' else 'planOutflow'
+                row[key] = decimal_add(row[key], Decimal(item['amount']))
+                row[key + 'Titles'].append(plan_names[item['planId']])
+                row['planCount'] += 1
     for item in valid_balances:
         account = accounts.get(item['subjectId'])
         if account and account['segment'] == 'living' and account.get('classificationConfirmed', True) and (not owner or account.get('ownerPartyId') == owner) and item['confirmed'] and start_text <= item['observedDate']:

@@ -4,6 +4,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 from finance_core.balance_movement import movement
+from finance_core.earlier_living import earlier_for_window
 from finance_core.ledger import decimal_add, decimal_mul, decimal_sub, decimal_sum, quantize_ratio
 from finance_core.models_v2 import canonical_decimal
 from finance_core.monthly_plans import months_between, plan_summary, versioned_plan_window
@@ -187,7 +188,8 @@ def compare_cash(records: list[dict], reviews: dict, invalid_bridges: dict, curr
 
 
 def living_review(start: date, end: date, basis: str, records: list[dict], current_scope: list,
-                  reviews: dict, invalid_bridges: dict, plan_versions: list, threshold_versions: list) -> dict:
+                  reviews: dict, invalid_bridges: dict, plan_versions: list, threshold_versions: list,
+                  *, earlier: dict | None = None) -> dict:
     if start > end:
         raise ValueError('Start date must not be after end date.')
     list(months_between(start, end))  # Bound the selected period before generating schedules.
@@ -200,7 +202,8 @@ def living_review(start: date, end: date, basis: str, records: list[dict], curre
         start = min(end, date.fromisoformat(available[-2]['observedDate']) + timedelta(days=1)) if len(available) >= 2 else end
     has_window = basis == 'period' or len(available) > 1
     covered, versions, occurrences = versioned_plan_window(plan_versions, start, end) if has_window else (False, [], [])
-    currencies = {item['currency'] for item in current_scope}
+    earlier = earlier or {}
+    currencies = {item['currency'] for item in current_scope} | earlier.keys()
     # Include an opening currency that disappears mid-window as an explicit coverage gap.
     active = [record for record in available if record['observedDate'] >= start.isoformat()]
     prior = next((record for record in reversed(available) if record['observedDate'] < start.isoformat()), None)
@@ -237,7 +240,8 @@ def living_review(start: date, end: date, basis: str, records: list[dict], curre
         rows.append({'currency': currency, **measures, 'wealthPercent': wealth_percent, 'wealthWarning': wealth_warning,
                      'volatilityPercent': volatility_percent, 'wealthPlanGap': wealth_plan_gap,
                      'zeroOpeningWealth': zero_opening, 'thresholds': threshold, 'plan': plan, 'cash': cash,
-                     'balanceCashCheck': balance_check})
+                     'balanceCashCheck': balance_check,
+                     'earlierLiving': earlier_for_window(earlier.get(currency, {}), measures, start, basis)})
     return {'basis': basis, 'startDate': start.isoformat(), 'endDate': end.isoformat(), 'currencies': rows,
             'latestRecordDate': latest['observedDate'] if latest else None,
             'latestThresholds': threshold,

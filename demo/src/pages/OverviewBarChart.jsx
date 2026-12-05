@@ -11,7 +11,7 @@ export function overviewAmount(value, signed = false) {
 }
 
 export function chartNumber(value) {
-  if (value == null || typeof value !== 'string') return null;
+  if (typeof value !== 'string' || !value.trim()) return null;
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : null;
 }
@@ -41,9 +41,9 @@ export default function OverviewBarChart({ title, unit, rows, help, controls, va
         {rows.map((row, index) => {
           const numeric = chartNumber(row.amount);
           const end = numeric === null || !maximum ? zero : zero + (numeric / maximum) * scale;
-          const focal = index === selection;
+          const focal = row === selected;
           const label = `${row.label}: ${row.amount ?? 'Unknown'} ${unit}`;
-          return <button key={row.label} type="button" className="overview-chart-row" aria-pressed={focal}
+          return <button key={row.id || row.label} type="button" className="overview-chart-row" aria-pressed={focal}
             aria-label={label} title={row.formula || `${label}${row.detail ? ` · ${row.detail}` : ''}`} data-tone={row.tone || tone}
             onClick={() => setSelection(index)} onFocus={() => setSelection(index)}>
             <span className="overview-chart-label">{row.label}{row.partial && <span className="overview-partial">Partial</span>}</span>
@@ -58,9 +58,10 @@ export default function OverviewBarChart({ title, unit, rows, help, controls, va
             </svg>
           </button>;
         })}
+        {!rows.length && <p className="overview-chart-detail">No accounts for this selection</p>}
     </div>
-    <div className="overview-chart-axis" aria-hidden="true"><span>{hasNegative ? axisLabel(-maximum) : '0'}</span>
-      {mixed && <span>0</span>}<span>{hasPositive ? axisLabel(maximum) : '0'}</span></div>
+    <div className="overview-chart-axis" aria-hidden="true"><span>{hasNegative ? axisLabel(-maximum) : known.length || axisMax != null ? '0' : '—'}</span>
+      {mixed && <span>0</span>}<span>{hasPositive || axisMax != null ? axisLabel(maximum) : known.length ? '0' : '—'}</span></div>
     <p className="overview-chart-detail" title={selected?.detail} aria-live="polite">{selected?.detail || (selected?.amount == null ? 'No recorded value' : '\u00a0')}</p>
   </figure>;
 }

@@ -184,24 +184,34 @@ export function Select({ label, help, value, defaultValue, onChange, options = [
   }, [defaultValue, options]);
   useLayoutEffect(() => {
     if (!open) return;
-    const measure = () => {
+    const measure = event => {
+      if (event?.target === list.current) return;
       if (innerWidth <= 600) { setOpen(false); native.current?.focus({ preventScroll: true }); return; }
-      const rect = trigger.current.getBoundingClientRect(), width = Math.min(Math.max(rect.width, 220), innerWidth - 24);
-      const below = innerHeight - rect.bottom - 16, above = rect.top - 16;
+      const rect = trigger.current.getBoundingClientRect();
+      // Fixed overlays start inside the root's scrollbar gutters, unlike the trigger's client coordinates.
+      const viewport = document.documentElement.getBoundingClientRect(), height = document.documentElement.clientHeight;
+      const width = Math.min(Math.max(rect.width, 220), viewport.width - 24);
+      const below = height - rect.bottom - 16, above = rect.top - 16;
       const up = below < Math.min(270, options.length * 44 + 12) && above > below;
-      setPosition({ left: Math.max(12, Math.min(rect.left, innerWidth - width - 12)), width, maxHeight: Math.max(88, Math.min(270, up ? above : below)), ...(up ? { top: 'auto', bottom: innerHeight - rect.top + 7 } : { top: rect.bottom + 7 }), transformOrigin: up ? 'bottom left' : 'top left' });
+      setPosition({ left: Math.max(12, Math.min(rect.left - viewport.left, viewport.width - width - 12)), width,
+        maxHeight: Math.max(0, Math.min(270, up ? above : below)), ...(up ? { top: 'auto', bottom: height - rect.top + 7 } : { top: rect.bottom + 7 }),
+        transformOrigin: up ? 'bottom left' : 'top left' });
     };
     measure(); window.addEventListener('resize', measure); window.addEventListener('scroll', measure, true);
     return () => { window.removeEventListener('resize', measure); window.removeEventListener('scroll', measure, true); };
   }, [open, options.length]);
   useLayoutEffect(() => {
     if (!open || !position) return;
-    const option = list.current?.querySelector(`[data-index="${index}"]`);
-    if (option) { setHighlight({ transform: `translateY(${option.offsetTop}px)`, height: option.offsetHeight }); option.scrollIntoView({ block: 'nearest' }); }
+    const menu = list.current, option = menu?.querySelector(`[data-index="${index}"]`);
+    if (!option) return;
+    const top = option.offsetTop, bottom = top + option.offsetHeight;
+    setHighlight({ transform: `translateY(${top}px)`, height: option.offsetHeight });
+    if (top < menu.scrollTop) menu.scrollTop = top;
+    else if (bottom > menu.scrollTop + menu.clientHeight) menu.scrollTop = bottom - menu.clientHeight;
   }, [open, index, position, options.length]);
   useEffect(() => {
     if (!open) return;
-    list.current?.focus();
+    list.current?.focus({ preventScroll: true });
     const close = (event) => { if (!root.current?.contains(event.target) && !list.current?.contains(event.target)) setOpen(false); };
     document.addEventListener('pointerdown', close); return () => document.removeEventListener('pointerdown', close);
   }, [open, !!position]);
@@ -219,12 +229,11 @@ export function Select({ label, help, value, defaultValue, onChange, options = [
       Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(native.current, next);
       native.current.dispatchEvent(new Event('change', { bubbles: true }));
     }
-    setOpen(false); trigger.current?.focus();
+    setOpen(false); trigger.current?.focus({ preventScroll: true });
   };
   const keyDown = (event) => {
     if (['ArrowDown', 'ArrowUp', 'Home', 'End', 'Enter', ' ', 'Escape'].includes(event.key)) event.preventDefault();
-    if (event.key === 'Escape') { setOpen(false); trigger.current?.focus(); }
-    else if (event.key === 'Tab') setOpen(false);
+    if (event.key === 'Escape' || event.key === 'Tab') { setOpen(false); trigger.current?.focus({ preventScroll: true }); }
     else if (event.key === 'ArrowDown') setIndex((i) => Math.min(options.length - 1, i + 1));
     else if (event.key === 'ArrowUp') setIndex((i) => Math.max(0, i - 1));
     else if (event.key === 'Home') setIndex(0);

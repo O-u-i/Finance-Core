@@ -6,8 +6,8 @@ import re
 from pydantic import BeforeValidator, Field, field_validator, model_validator
 
 from finance_core.models_personal import (
-    CurrencySummary, FinanceIssue, Money, Month, ObservedDate, OverviewHistory, OverviewInvestment, OverviewLiving, OverviewPerformance,
-    OverviewStatistics, PersonalModel, money,
+    CurrencySummary, FinanceIssue, Money, Month, ObservedDate, OverviewAssetTotal, OverviewBalance, OverviewHistory,
+    OverviewInvestment, OverviewLiving, OverviewPerformance, OverviewStatistics, PersonalModel, money,
 )
 from finance_core.models_v2 import MonthlyPlanV2
 
@@ -266,6 +266,18 @@ class BalanceCashCheck(PersonalModel):
     zero_plan: bool = Field(default=False, alias='zeroPlan')
 
 
+class EarlierBalance(PersonalModel):
+    opening: OverviewBalance
+    closing: OverviewBalance
+    delta: Money | None
+    formula: str
+
+
+class EarlierLiving(PersonalModel):
+    balance: EarlierBalance | None = None
+    liabilities: EarlierBalance | None = None
+
+
 class LivingReviewCurrency(PersonalModel):
     currency: str
     balance: Movement
@@ -280,6 +292,7 @@ class LivingReviewCurrency(PersonalModel):
     plan: PlanWindow
     cash: CashComparison
     balance_cash_check: BalanceCashCheck | None = Field(default=None, alias='balanceCashCheck')
+    earlier_living: EarlierLiving | None = Field(default=None, alias='earlierLiving')
 
 
 class LivingReview(PersonalModel):
@@ -309,14 +322,21 @@ class ComparisonHistory(OverviewHistory):
     record_labels: list[str] | None = Field(default=None, alias='recordLabels')
 
 
+class CompatibleChartHistory(ComparisonHistory):
+    earlier_categories: list[Literal['living-balance', 'living-liability']] = Field(alias='earlierCategories')
+
+
 class ComparisonCurrency(PersonalModel):
     currency: str
     formulas: dict[str, str]
     history: ComparisonHistory
+    chart_history: CompatibleChartHistory | None = Field(default=None, alias='chartHistory')
     living: OverviewLiving
     investment: OverviewInvestment
     plans: PlanWindow
     movement: OverviewMovements
+    earlier_living: EarlierLiving | None = Field(default=None, alias='earlierLiving')
+    earlier_total_assets: OverviewAssetTotal | None = Field(default=None, alias='earlierTotalAssets')
 
 
 class OverviewComparison(PersonalModel):
