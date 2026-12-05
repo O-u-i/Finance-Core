@@ -111,18 +111,22 @@ Each currency has its own balances, plan, account history, shares and statistics
 The account-history selector supports up to five lines with keyboard inspection.
 
 On schema 4, **Period** and **Record** show earlier per-account balances when a
-published record does not cover the measure. **Account history** and **Account
-shares** use the same fallback. The amounts retain their observation dates or
-months and show partial coverage where inputs are missing. **Record** keeps
-the same charts and disables the date controls; Currency still applies.
+published record does not cover the measure. **Account history** can show
+earlier observations alongside published records on separate lines, even when
+the summary and **Account shares** use a published balance. The amounts retain
+their observation dates or months and show partial coverage where inputs are
+missing. **Record** keeps the same charts and disables the date controls;
+Currency still applies.
 
 In **Investment** or **Living**, select the up chevron at the bottom right to
 return to the header without leaving the current page. Select **Overview** there
 to switch views.
 
-Living assets include owned non-financial valuations where confirmed. Separate
-currency totals, actual observation dates, estimated period boundaries, sample
-variance and missing inputs are visible in **Data & calculations**. Sharpe and
+Living assets include confirmed, ownership-weighted valuations without
+counting linked account balances twice. Without eligible valuations, the
+partial assets subtotal can equal Living balance. Separate currency totals,
+actual observation dates, estimated period boundaries, sample variance and
+missing inputs are visible in **Data & calculations**. Sharpe and
 Treynor require return, risk-free rate and benchmark observations.
 The asset register shows the latest saved valuation through the selected month
 with its original month and confirmation status.
@@ -140,7 +144,8 @@ in **Warning thresholds**. A cash difference above the threshold opens the
 unplanned transaction dialog during balance validation. Use **Review cash
 transactions** in Monthly review to reconcile full statements. Earlier
 per-account balances are visible in both review modes. To browse individual
-observations and pending inputs, open **Living → Accounts & balances**.
+observations and pending inputs, open **Living → Accounts & balances**, then
+select **View earlier observations** in **Published Living records**.
 
 **Investment → Monthly review** reports the Investment ledger and ownership.
 **Review data checks** links to the agreed interest draft workflow and the

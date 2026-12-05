@@ -41,15 +41,13 @@ export function RecordedBalances({ fc }) {
   const [recording, setRecording] = useState(null);
   const completeRecords = fc.data.ledgerHealth?.ledgerSchemaVersion >= 4;
   const accounts = livingAccounts(fc);
+  const actualDates = fc.data.balanceRecords || [];
   const legacy = (fc.data.observations || []).filter(item => item.kind === 'balance' && !item.observedDate);
   const warnings = (fc.data.latestLivingReview?.currencies || []).filter(item => item.wealthWarning || item.cash.warning ||
     (item.cash.status !== 'ready' && item.balanceCashCheck?.warning));
   const owner = fc.data.financeSettings?.reportingPartyId, records = fc.data.livingRecords || [];
   const latest = records.find(item => item.ownerPartyId === owner && records.find(row => row.observedDate === item.observedDate).id === item.id);
-  const dated = <Panel sectionKey={completeRecords ? undefined : 'latest-balances'} title={completeRecords ? 'Earlier individual balance observations' : 'Latest balances'}
-    description="Actual-date observations by account. Review same-day observations in a complete record before comparison.">
-    <SnapshotHistory dated records={fc.data.balanceRecords || []} accounts={accounts}/>
-  </Panel>;
+  const earlier = [...actualDates, ...legacy];
   return <>
     <div className="actions report-actions"><Button primary type="button" disabled={!completeRecords || fc.busy || fc.readonly || !accounts.length || !!recording}
       onClick={() => { fc.setNotice(null); setRecording(shanghaiDate()); }}>Record a balance</Button><Button onClick={() => fc.navigate('master', 'accounts', 'living')}>Manage accounts</Button></div>
@@ -59,9 +57,12 @@ export function RecordedBalances({ fc }) {
       <Button type="button" onClick={() => fc.navigate('livingreview', 'record', 'living')}>Open Living review</Button>
     </div>}
     {completeRecords ? <><LivingBalanceWorkbench key={recording || 'current'} fc={fc} accounts={accounts} latest={latest} recording={recording} onClose={() => setRecording(null)}/>
-      <PublishedLivingRecords fc={fc} openRecord={setRecording}/>
-      {!!fc.data.balanceRecords?.length && <details className="legacy-reconciliation"><summary>Earlier actual-date observations</summary>{dated}</details>}</> : dated}
-    {!!legacy.length && <details className="legacy-reconciliation"><summary>Legacy monthly records · actual dates unknown</summary>
+      <PublishedLivingRecords fc={fc} openRecord={setRecording} earlierHistory={earlier.length > 0 &&
+        <SnapshotHistory historyOnly records={earlier} accounts={accounts}/>}/></> :
+      <Panel sectionKey="latest-balances" title="Latest balances" description="Actual-date observations by account.">
+        <SnapshotHistory dated records={actualDates} accounts={accounts}/>
+      </Panel>}
+    {!completeRecords && !!legacy.length && <details className="legacy-reconciliation"><summary>Legacy monthly records · actual dates unknown</summary>
       <Panel title="Retained monthly observations" description="Original monthly records are preserved separately. Submission timestamps do not establish the actual balance dates."><SnapshotHistory records={legacy} accounts={accounts}/></Panel>
     </details>}
   </>;

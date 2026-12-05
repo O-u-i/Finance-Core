@@ -6,13 +6,15 @@ Finance Core 3.13.0 uses ledger schema 4 for complete Living records, cash evide
 
 In **Living → Accounts & balances**, choose **Record a balance**. Set one observation date for the whole table. Open the arrow beside each recorded amount and enter the new balance and its statement or observation source. Open **Add note** for an optional note. **Validate** and **Confirm record** are above the table. Validation checks the complete account list and cash difference. Resolve any cash warning and select **Confirm record** to publish all rows together. Published corrections require a reason and retain the earlier revision. **View balances** shows the source and any note for each published row. You can copy earlier individual observations recorded on the selected date and review them alongside the remaining rows. Old monthly observations retain their original month-end basis. A schema 3 Vault shows the upgrade action instead of opening the retired one-account entry dialog.
 
+In **Published Living records**, choose **View earlier observations** to search all retained per-account observations, including pending and superseded rows. Month-only rows show their original month-end basis. Published records and revisions stay in the complete-record table; individual observations cannot be revised or silently published from the history view.
+
 Each Vault begins its CF plan at v1. Open **Cash-flow plans → View version history** and select **View or restore** on an archived version to see its scheduled items. Create, edit, delete, restore and plan-changing undo append a snapshot. Restoring v2 from v4 appends v5 with the contents of v2. Earlier versions remain archived and viewable. Changes take effect on the next Asia/Shanghai date, and the highest version wins when several share an effective date. Each scheduled occurrence uses the plan effective on its due date. Dates before the first baseline have unknown plan coverage.
 
 ## Comparison rules
 
 **Overview** and **Living → Monthly review** show earlier per-account readouts in **Period** and **Record** when published Living records do not cover the measure. Each readout shows the dates or months of its confirmed inputs. A partial subtotal covers only the available confirmed accounts. A per-account change requires complete boundaries with the same account set. Record uses each account's latest and prior observations. Period uses observations through the selected end and before the start, with at least one confirmed observation in the selected period for a change. Earlier monthly observations enter the readout at month end and keep their month label. Published-record statistics and cash reconciliation use complete same-date records. The two report endpoints expose the earlier readouts in `earlierLiving`.
 
-Overview uses the same four charts in both modes. **Record** leaves the Period date controls visible and disabled while Currency remains selectable. Account history and Account shares use `chartHistory` when present and otherwise use `history`. The server selects the source separately for balance and liabilities; an earlier line is not joined to a published line. Pending points stay gaps, and earlier balances never become published samples or verified cash movements. For individual observations, including pending balances, open **Living → Accounts & balances**. In a Vault below schema 4, **Record** explains how to create a compatible copy.
+Overview uses the same four charts in both modes. **Record** leaves the Period date controls visible and disabled while Currency remains selectable. Its Account history includes older eligible observation dates and posted cash entries, even when the summary compares only the latest records. **Period** shows history for the selected window and its opening context. Earlier observations and published balances use separately labeled series, with no line connecting the two sources. Account shares follow the selected summary source for each balance category. Pending points stay gaps, and earlier balances never become published samples or verified cash movements. In a Vault below schema 4, **Record** explains how to create a compatible copy.
 
 | Basis | Balance change | Variance samples |
 | --- | --- | --- |
@@ -22,6 +24,8 @@ Overview uses the same four charts in both modes. **Record** leaves the Period d
 | Investment Period | Posted cash at the selected end minus cash before the start | Net cash movement for each posting day in the selection |
 
 Living period coverage is exact when the opening observation falls on the day before the start and the closing observation falls on the selected end. Other observed boundaries are labeled estimated. A break in the applicable account set interrupts comparison. Missing inputs stay unknown. Each currency is calculated separately.
+
+Overview's **Living assets** excludes account balances that would duplicate a separately valued asset at the report cutoff. It adds confirmed eligible appraisals at month end, weighted by ownership. If no eligible appraisal is known, the **Partial** subtotal may match **Living balance**. Purchase cost is not used as an appraisal. Published balance amounts remain on the scope saved with each record.
 
 FC reports sample variance in squared currency units using `Σ (change − mean)² / (n − 1)`. Two changes are the minimum. The percentage alert compares `100 × sample standard deviation / |opening net assets|` with the saved threshold. The signed change percentage uses the same denominator. An estimated period can still show volatility from its comparable observations and labels their actual dates. Net assets here are recorded Living assets minus recorded liabilities. Separate appraisals appear in Overview’s Living assets readout. A zero opening amount leaves a positive relative volatility undefined and raises a warning.
 
@@ -96,7 +100,8 @@ failing step in this order, using a synthetic or explicitly approved copy:
    each `series[].points` (and `recordLabels` when present) aligns with `dates`.
    Look for exact decimal strings, `null` gaps and one point per same-day
    Investment entry in Record mode. Month-only inputs enter at month end;
-   `earlierCategories` identifies which Living lines use earlier observations.
+   `earlierCategories` identifies categories with retained observations. Where a
+   category contains both sources, its retained series IDs start with `earlier:`.
    If a restored balance has `earlierLiving` but no `chartHistory`, check the
    running backend's OpenAPI for `ComparisonCurrency.chartHistory`. The app
    version label alone cannot tell whether the right backend code is running.

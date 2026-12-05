@@ -7,7 +7,7 @@ import { monthRange, shanghaiDate } from '../navigation.js';
 import { useLedgerRead } from '../state.jsx';
 import { PersonalOverview } from './PersonalFinance.jsx';
 import OverviewBarChart, { overviewAmount } from './OverviewBarChart.jsx';
-import OverviewLineChart from './OverviewLineChart.jsx';
+import OverviewLineChart, { earlierSeriesIds } from './OverviewLineChart.jsx';
 
 const value = item => item ?? 'Unknown';
 const timestampFormat = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit',
@@ -27,6 +27,9 @@ const earlierGroup = (item, key) => {
   const pair = item.earlierLiving?.[key];
   return pair?.closing.knownSubtotal == null ? null : pair;
 };
+const missingValuationLabel = data => data.missingValuations > 0
+  ? `${data.missingValuations} ${data.missingValuations === 1 ? 'asset lacks' : 'assets lack'} a confirmed valuation at the cutoff`
+  : undefined;
 const statsOf = item => [
   { name: 'Living balances', key: 'livingAsset', tone: 'living', ...item.living.assetStatistics },
   { name: 'Living liabilities', key: 'livingLiability', tone: 'living', ...item.living.liabilityStatistics },
@@ -42,9 +45,10 @@ function Summary({ label, tone, rows }) {
   return <div className="overview-metric" data-tone={tone}><dt title={formula}>{label}<Help label={`${label} formula`}>{formula}</Help></dt>
     <dd>{rows.map(row => <div className="overview-metric-currency" key={row.currency}>
       <div className="overview-metric-value" title={row.formula}><span className="overview-unit">{row.currency}</span><strong data-long={overviewAmount(row.amount).length > 18 || undefined}>{overviewAmount(row.amount)}</strong>
-        {row.partial && <span className="overview-partial">Partial</span>}</div>
+        {row.partial && <span className="overview-partial" title={row.partialReason}
+          aria-label={row.partialReason ? `Partial. ${row.partialReason}` : undefined}>Partial</span>}</div>
       {row.earlierDates && <small>Earlier observations · {row.earlierDates}</small>}
-      {row.hasChange && <small title={row.changeFormula}>Δ <span>{overviewAmount(row.change, true)}</span>
+      {row.hasChange && <small title={row.changeFormula}><span className="overview-delta-value">Δ&nbsp;<strong>{overviewAmount(row.change, true)}</strong></span>{' '}
         <span className="overview-delta-basis">{row.comparisonLabel || (tone === 'living' ? 'vs prior records' : 'last cash entry')}</span></small>}
     </div>)}</dd></div>;
 }
@@ -52,21 +56,27 @@ function Summary({ label, tone, rows }) {
 function AccountShares({ item }) {
   const [category, setCategory] = useState('');
   const history = item.chartHistory || item.history;
-  const totals = history?.series.filter(row => row.kind === 'total') || [];
-  const selectedCategory = category || (totals.some(row => row.category === 'living-balance') ? 'living-balance' : totals[0]?.category || '');
-  const selected = totals.find(row => row.category === selectedCategory);
+  const earlier = earlierSeriesIds(history);
+  const byCategory = new Map();
+  for (const row of history?.series || []) {
+    if (row.kind !== 'total') continue;
+    const measure = row.category === 'living-balance' ? 'balance' : 'liabilities';
+    if (!byCategory.has(row.category) || earlier.has(row.id) === !!earlierGroup(item, measure)) {
+      byCategory.set(row.category, row);
+    }
+  }
+  const totals = [...byCategory.values()];
+  const selected = byCategory.get(category) || byCategory.get('living-balance') || totals[0];
   const options = totals.map(row => ({ value: row.category, label: row.name }));
-  if (!selected && selectedCategory) options.push({ value: selectedCategory, label: ({
-    'living-balance': 'Living balance', 'living-liability': 'Living liabilities', 'investment-cash': 'Investment cash',
-  })[selectedCategory] });
-  const rows = (history?.series || []).filter(row => row.kind === 'account' && row.category === selectedCategory).map(row => ({
+  const rows = (history?.series || []).filter(row => row.kind === 'account' && row.category === selected?.category &&
+    earlier.has(row.id) === earlier.has(selected.id)).map(row => ({
     id: row.id, label: row.name, amount: row.sharePercent, tone: row.segment,
     detail: `${overviewAmount(row.points.at(-1))} ${item.currency}`,
     formula: `(${row.name}) / (${selected?.formula || '∅'}) × 100%`,
   }));
   return <OverviewBarChart title="Account shares" unit="%" axisMax={100} tone="living" rows={rows}
     help={selected ? `Account balance / (${selected.formula}) × 100%` : 'No eligible accounts'}
-    controls={<Select label="Share accounts" value={selectedCategory} onChange={setCategory}
+    controls={<Select label="Share accounts" value={selected?.category || ''} onChange={setCategory}
       options={options} disabled={!totals.length}/>}/>;
 }
 
@@ -129,6 +139,7 @@ export function OverviewResults({ report, selectedCurrency = 'all', currencyCode
         const group = isAssets ? item.earlierTotalAssets : earlier?.closing;
         if (earlier && group) {
           return { currency: item.currency, amount: group.knownSubtotal, partial: !group.complete,
+            partialReason: missingValuationLabel(group),
             earlierDates: earlierBalanceDates(earlier.closing),
             formula: isAssets ? item.formulas?.earlierLivingAssets : earlier.formula,
             hasChange: !isAssets && earlier.delta != null, change: earlier.delta,
@@ -136,9 +147,13 @@ export function OverviewResults({ report, selectedCurrency = 'all', currencyCode
             comparisonLabel: earlier.delta != null ? `from ${earlierBalanceDates(earlier.opening)}` : '' };
         }
         const measure = item.movement?.[name];
-        const dates = measure?.startDate && measure?.endDate ? `${measure.startDate} → ${measure.endDate}` : 'Comparison unavailable';
+        const dates = measure?.startDate && measure?.endDate
+          ? (name === 'investmentCash' && report.basis === 'record' && measure.startDate === measure.endDate
+            ? `Same-day entries · ${measure.endDate}` : `${measure.startDate} → ${measure.endDate}`)
+          : 'Comparison unavailable';
         const showChange = data.hasChange && (item.movement ? !!measure : data.change != null);
         return { ...data, hasChange: showChange, currency: item.currency, partial: data.complete === false && data.amount != null,
+          partialReason: missingValuationLabel(data),
           formula: item.formulas?.[key], changeFormula: measure ? 'Closing balance − opening balance for comparable records' : item.formulas?.[key + 'Delta'],
           comparisonLabel: measure ? `${measure.coverage === 'estimated' ? 'Estimated · ' : measure.coverage === 'scope-changed' ? 'Scope changed · ' : ''}${dates}` : data.comparisonLabel };
       })}/>) }
@@ -172,8 +187,10 @@ export function OverviewResults({ report, selectedCurrency = 'all', currencyCode
           <small>Observed {earlier ? earlierBalanceDates(balance) : `${value(balance.earliestDate)} to ${value(balance.lastDate)}`} · recorded {recordedTime(balance.lastRecordedAt)}</small>
           <small>{item.movement && !earlier ? 'Δ compares complete published dates with matching account scope.' : 'Δ compares observed amounts for the same account set.'}</small></dd></div>
           <div><dt>Living assets · {item.currency}</dt><dd>{(earlier ? item.formulas?.earlierLivingAssets : item.formulas?.livingAssets) || 'Formula unavailable'}<small>Monthly valuations: {assetTotal?.valuationMonths.join(', ') || 'None'} · {assetTotal?.missingValuations ?? 'Unknown'} missing.
-            Linked accounts are excluded from balance to avoid counting the same asset twice. Purchase cost is not substituted.</small></dd></div>
-          <div><dt>Investment cash · {item.currency}</dt><dd>Dated {value(item.investment.lastCashDate)}<small>Posted {recordedTime(item.investment.lastCashRecordedAt)} · prior {recordedTime(item.investment.previousCashRecordedAt)}</small></dd></div>
+            Account scope and valuations use the selected cutoff. Only confirmed valuations count.</small></dd></div>
+          <div><dt>Investment cash · {item.currency}</dt><dd>{item.movement ? 'As of' : 'Dated'} {value(item.investment.lastCashDate)}
+            <small>Latest cash entry posted {recordedTime(item.investment.lastCashRecordedAt)}
+              {item.investment.previousCashRecordedAt && ` · previous entry posted ${recordedTime(item.investment.previousCashRecordedAt)}`}</small></dd></div>
           {item.movement && <div><dt>Plan coverage · {item.currency}</dt><dd>{report.planStartDate} → {report.planEndDate}<small>
             {item.plans.versions.map(version => `v${version}`).join(', ') || 'No effective versions'}{item.plans.covered ? '' : ' · coverage gap'}
           </small></dd></div>}

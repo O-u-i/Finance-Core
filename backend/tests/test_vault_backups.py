@@ -187,9 +187,19 @@ def test_schema_three_living_history_is_readable_after_restore_to_current_schema
         complete(api, '2026-09-03', '70')
         after = report('overview-comparison', 'record', '2026-09-03', '2026-09-03')
         assert after['earlierLiving'] is None
-        assert after['chartHistory'] is None
         assert after['living']['balance']['knownSubtotal'] == '70'
         assert after['movement']['balance']['delta'] is None
+        for comparison in (after, report('overview-comparison', 'period', '2026-08-01', '2026-09-03')):
+            chart = comparison['chartHistory']
+            series = {row['id']: row for row in chart['series']}
+            for day, amount in [('2026-08-10', '12.25'), ('2026-08-31', '15.75')]:
+                index = max(i for i, point_day in enumerate(chart['dates']) if point_day == day)
+                assert series['earlier:living:wallet']['points'][index] == amount
+                assert series['living:wallet']['points'][index] is None
+            assert series['earlier:living:wallet']['points'][-1] is None
+            assert series['living:wallet']['points'][-1] == '70'
+            assert comparison['movement']['balance']['statistics']['count'] == 0
+        assert ok(api.get(destination + '/balance-records')) == prior['/balance-records']
         earlier_period = report('overview-comparison', 'period', '2026-08-11', '2026-08-31')
         assert earlier_period['earlierLiving']['balance']['closing']['knownSubtotal'] == '15.75'
         later_period = report('overview-comparison', 'period', '2026-10-01', '2026-10-31')
@@ -198,7 +208,7 @@ def test_schema_three_living_history_is_readable_after_restore_to_current_schema
         chart = later_period['chartHistory']
         assert chart['earlierCategories'] == ['living-liability']
         values = {row['id']: row['points'][-1] for row in chart['series']}
-        assert values['living-balance:total'] == '70' and values['living-liability:total'] == '2'
+        assert values['living-balance:total'] == '70' and values['earlier:living-liability:total'] == '2'
 
 
 def test_unmapped_future_ledger_schema_cannot_export_or_restore_an_old_format():

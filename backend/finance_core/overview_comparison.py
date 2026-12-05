@@ -4,12 +4,12 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 from finance_core.balance_movement import movement, sample_statistics
-from finance_core.earlier_living import earlier_living, ordered_balances
+from finance_core.earlier_living import LIVING_SERIES, add_earlier_chart_series, earlier_chart_days, earlier_living, ordered_balances
 from finance_core.ledger import decimal_add, decimal_mul, decimal_sub, decimal_sum, quantize_ratio
 from finance_core.living_review import balance_point, living_review, scope_accounts
 from finance_core.models_v2 import canonical_decimal
 from finance_core.monthly_plans import plan_summary, versioned_plan_window
-from finance_core.overview import living_inputs, sum_titles, total_assets
+from finance_core.overview import sum_titles, total_assets
 from finance_core.overview_history import account_history
 from finance_core.personal_finance import effective_date, ledger_at
 
@@ -36,11 +36,7 @@ def cash_movement(start, end, basis, events):
             'delta': canonical_decimal(change), 'statistics': sample_statistics(list(by_day.values())), 'coverage': 'exact'}
 
 
-LIVING_SERIES = [('balance', 'living-balance', 'Living balance', 'asset'),
-                 ('liabilities', 'living-liability', 'Living liabilities', 'liability')]
-
-
-def published_history(history, records, currency, *, earlier_categories=()):
+def published_history(history, records, currency):
     members = {}
     for record in records:
         for row in record['scope']:
@@ -66,8 +62,6 @@ def published_history(history, records, currency, *, earlier_categories=()):
         for measure, points in totals.items():
             points.append(current[measure])
     for measure, category, name, kind in LIVING_SERIES:
-        if category in earlier_categories:
-            continue
         group = [row for row in members.values() if row['type'] == kind]
         if not group:
             continue
@@ -86,34 +80,33 @@ def published_history(history, records, currency, *, earlier_categories=()):
             })
 
 
-def compatible_chart_history(plot_start, plot_end, currency, earlier, inputs, state, ledger, blocked, records, cash_records):
-    """Plot retained readings for the same measures as the summary, without splicing their lines into published series."""
-    if not earlier:
+def compatible_chart_history(plot_start, plot_end, currency, earlier, balances, state, ledger, blocked, records, cash_records):
+    days = earlier_chart_days(currency, state, balances)
+    observed_days = {day for category_days in days.values() for day in category_days
+                     if cash_records is not None or plot_start.isoformat() <= day <= plot_end.isoformat()}
+    if not observed_days and not earlier:
         return None
-    rows, balances, _, linked = inputs
-    group = rows.get(currency, {})
-    members, categories, earlier_days = [], [], set()
-    observed_days = {item['observedDate'] for item in records}
-    for measure, category, _, kind in LIVING_SERIES:
-        if measure not in earlier:
-            continue
-        categories.append(category)
-        accounts = [row for row in group.get('livingAccounts', [])
-                    if row[0]['type'] == kind and row[0]['id'] not in linked]
-        members.extend(accounts)
-        if cash_records is not None:
-            ids = {account['id'] for account, _, _ in accounts}
-            earlier_days.update(sorted({row['observedDate'] for row in balances
-                                        if row['currency'] == currency and row['subjectId'] in ids})[-3:])
-    if cash_records is not None and earlier_days:
-        point_days = earlier_days | observed_days | {day for day, _, _ in cash_records}
-        plot_start, plot_end = date.fromisoformat(min(point_days)), date.fromisoformat(max(point_days))
-        observed_days.update(earlier_days)
-    history = account_history(plot_start, plot_end, currency, members, balances, state, ledger, blocked, linked,
-                              group.get('unresolvedEnded', {'asset': 0, 'liability': 0}),
+    observed_days.update(item['observedDate'] for item in records)
+    if cash_records is not None and observed_days:
+        plot_days = observed_days | {day for day, _, _ in cash_records}
+        plot_start, plot_end = date.fromisoformat(min(plot_days)), date.fromisoformat(max(plot_days))
+    history = account_history(plot_start, plot_end, currency, [], [], state, ledger, blocked, set(), {},
                               observed_days=observed_days, cash_records=cash_records)
-    published_history(history, records, currency, earlier_categories=categories)
-    return {**history, 'earlierCategories': categories}
+    published_history(history, records, currency)
+    categories = add_earlier_chart_series(history, currency, state, balances, days, earlier or {})
+    return {**history, 'earlierCategories': categories} if categories else None
+
+
+def asset_balance(currency, scope, latest):
+    """Project the last published snapshot onto the eligible account scope at the asset cutoff."""
+    eligible = [row for row in scope if row['currency'] == currency and row['type'] == 'asset' and not row['linked']]
+    recorded = [row for row in (latest or {}).get('scope', []) if row['currency'] == currency]
+    known_ids = {row['accountId'] for row in recorded if row['type'] == 'asset' and not row['linked']}
+    matched = known_ids & {row['accountId'] for row in eligible if row['classified']}
+    known = [Decimal(row['amount']) for row in (latest or {}).get('balances', []) if row['accountId'] in matched]
+    amount = canonical_decimal(decimal_sum(known)) if known or (recorded and not eligible) else None
+    return {'knownSubtotal': amount, 'complete': len(known) == len(eligible),
+            'accounts': len(eligible), 'unresolvedAccounts': 0}, eligible
 
 
 def overview_comparison(start: date, end: date, basis: str, state: dict, records: list, versions: list, observations: list) -> dict:
@@ -122,8 +115,7 @@ def overview_comparison(start: date, end: date, basis: str, state: dict, records
     earlier = earlier_living(start, end, basis, state, observations)
     review = living_review(start, end, basis, records, scope, {}, {}, versions, [], earlier=earlier)
     living = {item['currency']: item for item in review['currencies']}
-    earlier_inputs = living_inputs(end, state, ordered_balances(observations)) if any(
-        item['earlierLiving'] for item in living.values()) else None
+    earlier_balances = [row for row in ordered_balances(observations) if row['observedDate'] <= end.isoformat()]
     ledger, issues = ledger_at(state, end)
     accounts = {item['id']: item for item in state['accounts']}
     blocked = any(issue['code'] in {'INVALID_POSTED_DATE', 'UNREGISTERED_ACCOUNT', 'POSTING_SOURCE_CONFLICT'} for issue in issues) or any(
@@ -168,7 +160,8 @@ def overview_comparison(start: date, end: date, basis: str, state: dict, records
                                      'previousRecordedAt': previous['publishedAt'] if previous and measure['opening'] is not None else None,
                                      'lastChange': measure['delta']}
         currency_assets = [item for item in assets if item['currency'] == currency]
-        asset_total = total_assets(currency, living_balances['balance'], currency_assets, state, end)
+        asset_inputs, asset_accounts = asset_balance(currency, scope, latest)
+        asset_total = total_assets(currency, asset_inputs, currency_assets, state, end)
         earlier_readout = measures.get('earlierLiving')
         earlier_balance = (earlier_readout or {}).get('balance')
         earlier_assets = total_assets(currency, earlier_balance['closing'], currency_assets, state, end) if (
@@ -176,8 +169,8 @@ def overview_comparison(start: date, end: date, basis: str, state: dict, records
         cash_events = [] if blocked else sorted(events[currency])
         investment = cash_movement(start, end, basis, cash_events)
         if basis == 'record':
-            chart_records = records[-3:]
-            drawn_events = cash_events[-3:]
+            chart_records = records
+            drawn_events = cash_events
             plot_candidates = [date.fromisoformat(item['observedDate']) for item in chart_records] + [row[0] for row in drawn_events]
             plot_start = min(plot_candidates, default=end)
             plot_end = max(plot_candidates, default=end)
@@ -196,7 +189,7 @@ def overview_comparison(start: date, end: date, basis: str, state: dict, records
         )
         published_history(history, chart_records, currency)
         chart_history = compatible_chart_history(plot_start, plot_end, currency, earlier_readout,
-                                                 earlier_inputs, state, ledger, blocked, chart_records, cash_records)
+                                                 earlier_balances, state, ledger, blocked, chart_records, cash_records)
         plan_items = [item for item in occurrences if item['currency'] == currency]
         plan = plan_summary(covered, used, plan_items)
         balance_formula = sum_titles(row['name'] for row in relevant if row['type'] == 'asset' and not row['linked'])
@@ -204,12 +197,14 @@ def overview_comparison(start: date, end: date, basis: str, state: dict, records
         cash_formula = sum_titles(row['name'] for row in eligible.values() if currency in row['allowedCommodityCodes'])
         inflow = sum_titles(item['name'] for item in plan_items if item['kind'] == 'income')
         outflow = sum_titles(item['name'] for item in plan_items if item['kind'] == 'expense')
-        biggest_living = max(((record, row, member) for record in chart_records
+        ranked_records = records[-3:] if basis == 'record' else chart_records
+        biggest_living = max(((record, row, member) for record in ranked_records
                               if basis == 'record' or record['observedDate'] >= start.isoformat()
                               for row in record['balances'] for member in record['scope']
                               if row['accountId'] == member['accountId'] and member['currency'] == currency and not member['linked']),
                              key=lambda value: Decimal(value[1]['amount']).copy_abs(), default=None)
-        biggest_cash = max(drawn_events, key=lambda item: item[3].copy_abs(), default=None)
+        ranked_events = drawn_events[-3:] if basis == 'record' else drawn_events
+        biggest_cash = max(ranked_events, key=lambda item: item[3].copy_abs(), default=None)
         items.append({
             'currency': currency, 'history': history, 'chartHistory': chart_history, 'plans': plan, 'earlierLiving': earlier_readout,
             'earlierTotalAssets': earlier_assets, 'movement': {
@@ -217,7 +212,7 @@ def overview_comparison(start: date, end: date, basis: str, state: dict, records
             },
             'formulas': {'livingBalance': balance_formula, 'livingLiabilities': liability_formula,
                          'investmentCash': cash_formula, 'livingAssets': sum_titles(
-                            [row['name'] for row in relevant if row['type'] == 'asset' and not row['linked']]
+                            [row['name'] for row in asset_accounts]
                             + [f"{item['name']} valuation × ownership share" for item in currency_assets]),
                          **({'earlierLivingAssets': sum_titles(
                              [earlier_balance['formula']] + [f"{item['name']} valuation × ownership share" for item in currency_assets])

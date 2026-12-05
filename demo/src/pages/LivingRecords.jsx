@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useId, useState } from 'react';
 import { Button, Dialog, DialogError, Empty, Field, Panel, Status, Table } from '../components.jsx';
 import { shanghaiDate } from '../navigation.js';
 import { useLedgerRead } from '../state.jsx';
@@ -195,14 +195,22 @@ export function LivingBalanceWorkbench({ fc, accounts, latest, recording, onClos
   </Panel>;
 }
 
-export function PublishedLivingRecords({ fc, openRecord }) {
+export function PublishedLivingRecords({ fc, openRecord, earlierHistory }) {
   const [selected, select] = useState(null);
+  const [showEarlier, setShowEarlier] = useState(false);
+  const historyId = useId();
   const read = useLedgerRead(fc, selected ? `/living-records/${encodeURIComponent(selected)}` : null);
   const history = fc.data.livingRecords || [];
   const owner = fc.data.financeSettings?.reportingPartyId;
   const latest = history.find(item => item.ownerPartyId === owner && history.find(row => row.observedDate === item.observedDate).id === item.id);
   return <Panel title="Published Living records" sectionKey="published-records" description={latest ? `Latest complete record · ${latest.observedDate} · revision ${latest.revision}` :
-    'Publish a complete record to start tracking changes across accounts.'}>
+    'Publish a complete record to start tracking changes across accounts.'}
+    action={earlierHistory && <Button type="button" aria-expanded={showEarlier} aria-controls={historyId}
+      onClick={() => setShowEarlier(open => !open)}>{showEarlier ? 'Hide earlier observations' : 'View earlier observations'}</Button>}>
+    {earlierHistory && <section id={historyId} hidden={!showEarlier} className="legacy-reconciliation" aria-label="Earlier Living observations">
+      {showEarlier && <><h3>Earlier Living observations</h3><p>Read-only account history. Month-end rows carry the original month and no actual observation date.</p>
+        {earlierHistory}</>}
+    </section>}
     <Table caption="Complete records and earlier revisions" rows={history} rowKey="id" columns={[
       ['observedDate', 'Record date'], ['revision', 'Revision'], ['reason', 'Correction reason'],
       ['detail', 'Details', item => <div className="actions"><Button type="button" onClick={() => select(item.id)}>View balances</Button>

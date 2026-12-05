@@ -357,6 +357,35 @@ def test_overview_chart_excludes_a_linked_asset_on_the_record_where_scope_change
         assert result['living']['balance']['knownSubtotal'] == '0'
 
 
+def test_overview_asset_cutoff_does_not_count_a_new_link_twice(tmp_path, clock):
+    with client(tmp_path) as api:
+        configure(api)
+        clock.instant = clock.instant.replace(day=31)
+        first, last = '2026-08-29', '2026-08-31'
+        complete(api, first, '100')
+        ok(api.post('/api/v2/non-financial-assets', json={
+            'id': 'property', 'name': 'Fixture property', 'assetType': 'property', 'currency': 'CNY',
+            'purchasedDate': '2026-08-30', 'purchaseCost': '400', 'ownerPartyId': 'owner',
+            'linkedAccountId': 'wallet', 'ownershipShare': '0.5',
+        }), 201)
+        ok(api.post('/api/v2/monthly-observations', json={
+            'id': 'valuation', 'subjectId': 'property', 'month': '2026-08', 'kind': 'valuation',
+            'amount': '100', 'currency': 'CNY', 'confirmed': True, 'source': 'Synthetic appraisal',
+        }), 201)
+
+        before = get_review(api, 'period', first, first, 'overview-comparison')
+        assert before['living']['totalAssets']['knownSubtotal'] == '100'
+        pending = get_review(api, 'period', first, '2026-08-30', 'overview-comparison')
+        assert pending['living']['totalAssets']['missingValuations'] == 1
+        assert not pending['living']['totalAssets']['complete']
+        for basis in ('period', 'record'):
+            result = get_review(api, basis, first, last, 'overview-comparison')
+            assert result['living']['balance']['knownSubtotal'] == '100'
+            assert result['living']['totalAssets'] == {'knownSubtotal': '50', 'complete': True,
+                                                      'missingValuations': 0, 'valuationMonths': ['2026-08']}
+            assert result['formulas']['livingAssets'] == 'Fixture property valuation × ownership share'
+
+
 def test_investment_entry_comparison_and_vault_isolation(tmp_path, clock):
     day = '2026-08-30'
     with client(tmp_path) as api:

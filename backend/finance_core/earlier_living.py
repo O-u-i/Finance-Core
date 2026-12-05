@@ -2,11 +2,15 @@
 from datetime import date, timedelta
 from decimal import Decimal
 
-from finance_core.ledger import decimal_sub
+from finance_core.ledger import decimal_mul, decimal_sub, quantize_ratio
 from finance_core.models_v2 import canonical_decimal
 from finance_core.overview import balance_group, living_inputs, sum_titles
 from finance_core.personal_finance import active_in, month_end
 from finance_core.recorded_balances import balance_order
+
+
+LIVING_SERIES = [('balance', 'living-balance', 'Living balance', 'asset'),
+                 ('liabilities', 'living-liability', 'Living liabilities', 'liability')]
 
 
 def boundary_date(observed: str) -> str:
@@ -91,3 +95,72 @@ def earlier_for_window(earlier: dict, published: dict | None, start: date, basis
                 or (basis == 'period' and day and official['endDate'] < start.isoformat() <= boundary_date(day))):
             selected[measure] = pair
     return selected or None
+
+
+def earlier_chart_days(currency, state, balances):
+    owner = (state.get('settings') or {}).get('reportingPartyId')
+    accounts = {row['id']: row for row in state['accounts'] if row['segment'] == 'living'
+                and currency in row['allowedCommodityCodes']
+                and (not owner or row.get('ownerPartyId') in (None, owner))}
+    return {
+        category: {row['observedDate'] for row in balances if row['currency'] == currency
+                   and row['subjectId'] in accounts and accounts[row['subjectId']]['type'] == kind
+                   and active_in(accounts[row['subjectId']], row['observedDate'][:7])}
+        for _, category, _, kind in LIVING_SERIES
+    }
+
+
+def add_earlier_chart_series(history, currency, state, balances, days, fallback):
+    """Keep the retained series independent of the summary's chosen source."""
+    labels = history.get('recordLabels')
+    published = {row['category'] for row in history['series']
+                 if row['segment'] == 'living' and row['kind'] == 'total'}
+    inputs = {}
+    categories = []
+    for measure, category, name, kind in LIVING_SERIES:
+        prefix = 'earlier:' if category in published else ''
+        carried = measure in fallback
+        points = [None] * len(history['dates'])
+        accounts = {}
+        for index, day in enumerate(history['dates']):
+            day_end = not labels or labels[index] == 'Day end'
+            if not carried and (not day_end or day not in days[category]):
+                continue
+            as_of = date.fromisoformat(day)
+            if not day_end:
+                if as_of == date.min:
+                    continue
+                as_of -= timedelta(days=1)
+            if as_of not in inputs:
+                scopes, _, _, linked = living_inputs(as_of, state, balances)
+                inputs[as_of] = scopes.get(currency, {}), linked
+            scope, linked = inputs[as_of]
+            group = [(account, current, prior) for account, current, prior in scope.get('livingAccounts', [])
+                     if account['type'] == kind and (kind != 'asset' or account['id'] not in linked)]
+            total = balance_group(group, scope.get('unresolvedEnded', {}).get(kind, 0))
+            if total['complete']:
+                points[index] = total['knownSubtotal']
+            for account, current, _ in group:
+                series = accounts.setdefault(account['id'], {
+                    'id': prefix + 'living:' + account['id'], 'name': account['name'], 'segment': 'living',
+                    'kind': 'account', 'category': category, 'formula': account['name'],
+                    'points': [None] * len(history['dates']),
+                })
+                if (current and current['confirmed'] and account.get('classificationConfirmed', True)
+                        and not (account.get('status') == 'inactive' and not account.get('endMonth'))):
+                    series['points'][index] = current['amount']
+        if not accounts:
+            continue
+        categories.append(category)
+        history['series'].append({'id': prefix + category + ':total', 'name': name, 'segment': 'living',
+                                  'kind': 'total', 'category': category, 'points': points,
+                                  'formula': sum_titles(row['name'] for row in accounts.values())})
+        last = [Decimal(row['points'][-1]) for row in accounts.values() if row['points'][-1] is not None]
+        whole = Decimal(points[-1]) if points[-1] is not None else None
+        if whole is not None and whole > 0 and all(amount >= 0 for amount in last):
+            for row in accounts.values():
+                amount = row['points'][-1]
+                if amount is not None:
+                    row['sharePercent'] = canonical_decimal(quantize_ratio(decimal_mul(Decimal(amount), Decimal(100)), whole, 2))
+        history['series'].extend(accounts.values())
+    return categories

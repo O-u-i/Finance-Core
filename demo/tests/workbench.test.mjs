@@ -292,7 +292,7 @@ test('Overview shows separate currencies, backend statistics and only the larges
   assert.ok(html.indexOf('2026-09-14 11:20:00 UTC+8') > html.indexOf('<details'));
   assert.doesNotMatch(html,/Show more records|Journal postings|Record mix/);
   report.currencies[0].living.balance.lastChange = '0.03';
-  assert.match(render(OverviewResults, {report}), /Δ <span>\+0\.03<\/span><span class="overview-delta-basis">vs prior records/);
+  assert.match(render(OverviewResults, {report}), /class="overview-delta-value">Δ\u00a0<strong>\+0\.03<\/strong><\/span> <span class="overview-delta-basis">vs prior records/);
   report.currencies.push({...report.currencies[0],currency:'USD',investment:{cashBalance:'24',statistics:stats}});
   const all = render(OverviewResults,{report,selectedCurrency:'all'});
   assert.match(all,/Summary in CNY and USD/);
@@ -324,7 +324,7 @@ test('Overview shows separate currencies, backend statistics and only the larges
     assert.match(legacy, /15\.75/);
     assert.match(legacy, /65\.75/);
     assert.match(legacy, /Earlier observations · 2026-09-14/);
-    assert.match(legacy, /\+3\.5<\/span><span class="overview-delta-basis">from 2026-08 month-end/);
+    assert.match(legacy, /\+3\.5<\/strong><\/span> <span class="overview-delta-basis">from 2026-08 month-end/);
     assert.match(legacy, /Account history formulas: Living balance = Earlier wallet/);
     assert.match(legacy, /Earlier wallet: 100 %/);
     assert.match(legacy, /<polyline/);
@@ -366,8 +366,33 @@ test('schema 4 compares retained observations without an Earlier records mode', 
   assert.doesNotMatch(render(Overview, { fc }), />Earlier records<\/button>/);
   assert.doesNotMatch(render(LivingMonthlyReview, { fc }), /value="earlier"/);
   const history = render(RecordedBalances, { fc });
-  assert.match(history, /Earlier actual-date observations/);
-  assert.match(history, /Retained monthly observations/);
+  assert.match(history, /Published Living records/);
+  assert.match(history, /aria-expanded="false"[^>]*>View earlier observations<\/button>/);
+  const { default: SnapshotHistory } = await server.ssrLoadModule('/demo/src/SnapshotHistory.jsx');
+  const retained = render(SnapshotHistory, { historyOnly: true, records: [
+    observation, { ...observation, id:'dated-balance', observedDate:'2026-08-31', confirmed:false },
+  ] });
+  assert.match(retained, /2026-08 month-end/);
+  assert.match(retained, /2026-08-31/);
+  assert.match(retained, />Confirmed</);
+  assert.match(retained, />Pending</);
+  assert.doesNotMatch(retained, />Revise this date</);
+});
+
+test('mixed history identifies each Living source and keeps earlier nulls separate', async () => {
+  const { default: Lines } = await server.ssrLoadModule('/demo/src/pages/OverviewLineChart.jsx');
+  const dates = ['2026-08-10', '2026-08-31', '2026-09-03'];
+  const total = { id:'living-balance:total', kind:'total', category:'living-balance', name:'Living balance',
+    segment:'living', formula:'Synthetic wallet', points:[null,null,'35'] };
+  const history = { dates, earlierCategories:['living-balance'], series:[
+    total, { ...total, id:'earlier:living-balance:total', points:['12.25','15.75',null] },
+  ] };
+  const html = render(Lines, { history, unit:'CNY', published:true });
+  assert.match(html, /Living balance · total · Published/);
+  assert.match(html, /Living balance · total · Earlier observations/);
+  assert.match(html, /stroke-dasharray="4 4"/);
+  assert.match(html, /<strong>35<\/strong>/);
+  assert.match(html, /<strong>—<\/strong>/);
 });
 
 test('Overview account lines keep null gaps, exact labels and finite geometry on every sign case', async () => {

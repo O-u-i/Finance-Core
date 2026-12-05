@@ -38,7 +38,7 @@ function HistoryRows({ records, columns }) {
   ]}/><Pager page={page} pages={pages} onChange={setPage}/></>;
 }
 
-export default function SnapshotHistory({ records = [], accounts = [], legacy = false, dated = false }) {
+export default function SnapshotHistory({ records = [], accounts = [], legacy = false, dated = false, historyOnly = false }) {
   const [detail, setDetail] = useState(null);
   const [filter, setFilter] = useState(''), [requestedPage, setPage] = useState(0);
   const [sort, setSort] = useState('account'), [descending, setDescending] = useState(false), [query, setQuery] = useState('');
@@ -61,8 +61,10 @@ export default function SnapshotHistory({ records = [], accounts = [], legacy = 
     ['account', 'Account', item => names.get(item.subjectId || item.accountId) || 'Archived / unregistered account', item => `${byId.get(item.subjectId || item.accountId)?.code || ''} ${names.get(item.subjectId || item.accountId) || ''}`],
     ['amount', 'Balance', item => item.amount ?? item.balance, item => item.amount ?? item.balance],
     ['currency', 'Currency', item => item.currency || item.commodityCode, item => item.currency || item.commodityCode],
-    ['period', dated ? 'Balance date' : legacy ? 'Recorded date' : 'Legacy month (actual date unknown)', item => dated ? item.observedDate : legacy ? dateLabel(item.recordedAt) : item.month, item => item.observedDate || item.month || item.recordedAt],
-    ...(!legacy ? [['confirmed', 'Status', item => item.confirmed ? 'Confirmed' : 'Pending']] : []),
+    ['period', historyOnly ? 'Observation date / month' : dated ? 'Balance date' : legacy ? 'Recorded date' : 'Legacy month (actual date unknown)',
+      item => historyOnly ? item.observedDate || `${item.month} month-end` : dated ? item.observedDate : legacy ? dateLabel(item.recordedAt) : item.month,
+      item => item.observedDate || item.month || item.recordedAt],
+    ...(!legacy ? [['confirmed', 'Status', item => `${item.confirmed ? 'Confirmed' : 'Pending'}${historyOnly && superseded.has(item.id) ? ' · Superseded' : ''}`]] : []),
   ];
   const visible = orderedRecords(latest.filter(item => !filter || item.identity === filter), columns, sort, descending, query);
   const history = orderedRecords([...records].filter(item => !filter || (item.subjectId || item.accountId) === filter).sort(newestFirst), columns, sort, descending, query);
@@ -70,11 +72,12 @@ export default function SnapshotHistory({ records = [], accounts = [], legacy = 
   return <div className="snapshot-list">
     <div className="snapshot-toolbar"><Select label="Account filter" value={filter} onChange={value => { setFilter(value); setPage(0); }} options={[
       { value: '', label: 'All accounts' }, ...latest.map(item => ({ value: item.identity, label: names.get(item.identity) || 'Archived / unregistered account' })),
-    ]}/><Help label="Latest balances">{`${groups.size} accounts, ${records.length} snapshots. Latest record per account shown; ${dated ? 'balance dates are actual dates, not month ends.' : legacy ? 'submission dates are not balance dates.' : 'actual balance dates are unknown.'}`}</Help>{!!records.length && <Button onClick={() => setDetail('all')}>Snapshot history</Button>}</div>
+    ]}/>{!historyOnly && <><Help label="Latest balances">{`${groups.size} accounts, ${records.length} snapshots. Latest record per account shown; ${dated ? 'balance dates are actual dates, not month ends.' : legacy ? 'submission dates are not balance dates.' : 'actual balance dates are unknown.'}`}</Help>{!!records.length && <Button onClick={() => setDetail('all')}>Snapshot history</Button>}</>}</div>
     <ListControls label="Snapshots" columns={columns} sort={sort} setSort={value => { setSort(value); setPage(0); }} descending={descending} setDescending={value => { setDescending(value); setPage(0); }} query={query} setQuery={value => { setQuery(value); setPage(0); }}/>
+    {historyOnly ? <HistoryRows key={`${filter}/${sort}/${descending}/${query}`} records={history} columns={columns}/> : <>
     <div className="workbench-records">{visible.slice(page * pageSize, (page + 1) * pageSize).map(item => <RecordRow key={item.id} title={names.get(item.identity) || 'Archived / unregistered account'} meta={<>{byId.get(item.identity)?.code} · {dated ? item.observedDate : legacy ? dateLabel(item.recordedAt) : `${item.month} · Actual date unknown`}</>} amount={item.amount ?? item.balance} currency={item.currency || item.commodityCode} status={<Status state={legacy ? 'neutral' : item.confirmed ? 'success' : 'warning'}>{legacy ? 'Recorded' : item.confirmed ? 'Confirmed' : 'Pending'}</Status>} actions={<Button onClick={() => setDetail(item.identity)}>Details</Button>}/>)}</div>
     {!visible.length && <Empty>No balances match.</Empty>}
     <Pager page={page} pages={pages} onChange={setPage}/>
-    {detail && <Dialog title={detail === 'all' ? 'Snapshot history' : `${names.get(detail) || 'Account'} · balance history`} onClose={() => setDetail(null)}><div className="detail-context"><Status>Read only</Status></div><HistoryRows key={`${detail}/${filter}/${sort}/${descending}/${query}`} records={history.filter(item => detail === 'all' || (item.subjectId || item.accountId) === detail)} columns={columns}/></Dialog>}
+    {detail && <Dialog title={detail === 'all' ? 'Snapshot history' : `${names.get(detail) || 'Account'} · balance history`} onClose={() => setDetail(null)}><div className="detail-context"><Status>Read only</Status></div><HistoryRows key={`${detail}/${filter}/${sort}/${descending}/${query}`} records={history.filter(item => detail === 'all' || (item.subjectId || item.accountId) === detail)} columns={columns}/></Dialog>}</>}
   </div>;
 }
