@@ -2,18 +2,18 @@
 from datetime import date
 import json
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 
 from finance_core import plan_history
 from finance_core.api_personal import DataResponse, service
-from finance_core.api_v2 import translate
+from finance_core.api_v2 import repo, translate
 from finance_core.api_v3 import require_admin, workspace_context
 from finance_core.contracts_v3 import SESSION_SECURITY, STANDARD_ERROR_RESPONSES, MonthlyPlanReport
 from finance_core.living_repository import LivingRepository
 from finance_core.models_living import (
     Basis, CashReview, CashReviewUpdate, CashWindow, InvestmentReview, LivingBatch, LivingBatchPublish,
     LivingBatchValidation, LivingDay, LivingDraftUpdate, LivingPublish,
-    LivingRecord, LivingRecordSummary, LivingReview, OverviewComparison, PlanHistory, PlanVersionDetail, RestorePlan,
+    LivingRecord, LivingRecordSummary, LivingReview, OverviewComparison, PlanChanges, PlanHistory, PlanVersionDetail, RestorePlan,
     ThresholdUpdate, ThresholdVersion,
 )
 from finance_core.models_personal import Month, ObservedDate
@@ -102,6 +102,19 @@ def create_living_router() -> APIRouter:
                 raise LookupError('Monthly plan was not found.')
             return True
         return operation(request, remove)
+
+    # The bundled workbench uses this owner-only command for one confirmed edit session.
+    @router.post('/cf-plans/confirm', response_model=DataResponse[bool], include_in_schema=False)
+    def confirm_plans(item: PlanChanges, request: Request):
+        try:
+            changed = repo(request).confirm_monthly_plans(item)
+        except RevisionConflict as error:
+            raise HTTPException(409, detail={'code': 'REVISION_CONFLICT', 'message': str(error)}) from error
+        except Exception as error:
+            raise translate(error) from error
+        if not changed:
+            return Response(status_code=204)
+        return {'workspaceId': request.state.workspace_id, 'data': True}
 
     @router.get('/reports/cf-plans', response_model=DataResponse[VersionedPlanReport], openapi_extra=extra)
     def planned_cash_flow(month: Month, request: Request):

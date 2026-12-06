@@ -10,12 +10,13 @@ from uuid import uuid4
 
 from finance_core.database import transaction
 from finance_core import ledger_backup, ledger_reports, plan_history
-from finance_core.personal_finance_snapshot import PersonalFinanceSnapshot
+from finance_core.personal_finance_snapshot import PersonalFinanceSnapshot, RevisionConflict
 from finance_core.monthly_review import monthly_review, month_window, month_to_date_review, month_to_date_window
 from finance_core.ledger import (
     complete_entry, decimal_add, decimal_mul, decimal_sub, decimal_sum,
     quantize, quantize_ratio,
 )
+from finance_core.models_living import PlanChanges
 from finance_core.models_v2 import (
     Account,
     Commodity,
@@ -296,9 +297,33 @@ class LedgerRepository:
             if expected_version is None:
                 current = plan_history.prepare(self.connection, None)
             before = self._mutable_snapshot()
-            self.connection.execute("DELETE FROM monthly_plans_v2 WHERE id=?", (plan_id,))
-            self.connection.execute('DELETE FROM app_metadata WHERE key=?', (plan_history.REPEAT_PREFIX + plan_id,))
+            plan_history.remove_plan(self.connection, plan_id)
             plan_history.append(self.connection, current, 'delete')
+            self._save_undo(before)
+            return True
+
+    def confirm_monthly_plans(self, changes: PlanChanges) -> bool:
+        with transaction(self.connection):
+            current = plan_history.prepare(self.connection, changes.expected_version)
+            if (current is None) != (changes.expected_version is None):
+                raise RevisionConflict('The cash-flow plan changed. Refresh and review its latest version.')
+            existing = {item.id: item for item in self.list_monthly_plans()}
+            edits = [item for item in changes.edit if existing.get(item.id) != item]
+            if not (changes.add or edits or changes.remove):
+                return False
+            before = self._mutable_snapshot()
+            for create, plans in ((True, changes.add), (False, edits)):
+                for item in plans:
+                    self._require_scale(item.amount, item.commodity_code, 'amount')
+                    plan_history.write_plan(self.connection, item, create=create)
+            for plan_id in changes.remove:
+                plan_history.remove_plan(self.connection, plan_id)
+            action = 'edit'
+            if changes.add and not (edits or changes.remove):
+                action = 'create'
+            elif changes.remove and not (changes.add or edits):
+                action = 'delete'
+            plan_history.append(self.connection, current, action)
             self._save_undo(before)
             return True
 

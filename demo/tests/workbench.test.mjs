@@ -189,26 +189,21 @@ test('T-accounts show exact server balances in clickable account/currency summar
   assert.match(html, />Debit</); assert.match(html, />Credit</);
 });
 
-test('Monthly plans expose category, edit, delete, due-date wording and backend category totals', async () => {
+test('Cash-flow plans start in read mode with batch controls and saved forecast totals', async () => {
   const { default: Planning } = await server.ssrLoadModule('/demo/src/pages/Planning.jsx');
   const html = render(Planning, { fc: { route: { view: 'plans' }, data: { commodities: [{ code: 'CNY', kind: 'currency', status: 'active' }],
     plans: [{ id: 'salary', name: 'Synthetic salary', category: 'Work', kind: 'income', amount: '0.3', commodityCode: 'CNY', dayOfMonth: 13, startDate: '2026-01-01', recurringMonthly: true }],
     planReport: { month: '2026-02', currencies: [], occurrences: [], categories: [{ category: 'Work', currency: 'CNY', inflow: '0.3', outflow: '0', net: '0.3', count: 1 }] },
+    planHistory: { currentVersion: 3, versions: [{ version: 3, status: 'current', effectiveDate: '2026-02-01', action: 'edit' }] },
   } } });
   assert.match(html, />Category</);
-  assert.match(html, />Edit</);
-  assert.match(html, />Delete</);
-  assert.match(html, /Due day.*1–31/);
+  assert.match(html, />Update plan<\/button>/);
+  assert.match(html, /<button[^>]* disabled=""[^>]*>Add plan<\/button>/);
+  assert.match(html, /<button[^>]* disabled=""[^>]*>Confirm<\/button>/);
+  assert.doesNotMatch(html, />Edit<|>Delete<|>Actions<|class="[^"]*monthly-plan-form/);
+  assert.match(html, /Current CF plan schema v3/);
   assert.match(html, /Scheduled category totals/);
   assert.match(html, /CF inflow/);
-});
-
-test('cash-flow plans offer monthly, quarterly, semi-annual, annual and one-time schedules with contextual help', async () => {
-  const { default: Plans } = await server.ssrLoadModule('/demo/src/pages/MonthlyPlans.jsx');
-  const html = render(Plans, { fc: { route: { view: 'plans' }, data: { commodities: [{ code:'CNY',kind:'currency',status:'active' }], plans:[] } } });
-  for (const label of ['Monthly', 'Quarterly', 'Semi-annual', 'Annual', 'One time', 'Repeat interval', 'Due day']) assert.match(html, new RegExp(label));
-  assert.match(html, /start month/);
-  assert.doesNotMatch(html, />Frequency<|Monthly cash-flow plans/);
 });
 
 test('shared date, month and file controls have English application-owned affordances', () => {

@@ -200,6 +200,86 @@ def test_versions_restore_as_next_number_without_replacing_history(tmp_path, clo
         assert ok(api.get(history + '/6'))['plans'][0]['amount'] == '1300'
 
 
+def test_confirm_cash_flow_plan_changes_appends_one_version_and_one_undo(tmp_path, clock):
+    with client(tmp_path) as api:
+        configure(api)
+        history = '/api/v2/cf-plan-versions'
+        ok(api.post('/api/v2/cf-plans?expectedVersion=1', json=plan()), 201)
+        ok(api.post('/api/v2/cf-plans?expectedVersion=2', json={
+            **plan('100'), 'id': 'old-service', 'name': 'Fixture old service', 'repeatEveryMonths': 6,
+        }), 201)
+        original = ok(api.get(history + '/3'))['plans']
+        changed = {**plan('1250.25'), 'repeatEveryMonths': 3}
+        added = {**plan('80'), 'id': 'new-service', 'name': 'Fixture new service'}
+        update = {'expectedVersion': 3, 'add': [added], 'edit': [changed], 'remove': ['old-service']}
+
+        assert ok(api.post('/api/v2/cf-plans/confirm', json=update)) is True
+        assert [row['version'] for row in ok(api.get(history))['versions']] == [4, 3, 2, 1]
+        assert ok(api.get(history + '/3'))['plans'] == original
+        current = ok(api.get(history + '/4'))
+        assert current['effectiveDate'] == '2026-08-29'
+        assert [(item['id'], item['amount'], item['repeatEveryMonths']) for item in current['plans']] == [
+            ('new-service', '80', 1), ('rent', '1250.25', 3),
+        ]
+        assert ok(api.get('/api/v2/monthly-plans')) == current['plans']
+        assert ok(api.get('/api/v2/reports/cf-plans?month=2026-09'))['currencies'][0]['outflow'] == '80'
+        assert api.post('/api/v2/cf-plans/confirm', json=update).status_code == 409
+
+        token = ok(api.get('/api/v2/undo/latest'))['undoToken']
+        assert api.post('/api/v2/undo', json={'undoToken': token}).status_code == 200
+        assert ok(api.get(history))['currentVersion'] == 5
+        assert ok(api.get(history + '/5'))['plans'] == original
+
+
+def test_invalid_or_unchanged_cash_flow_plan_update_leaves_saved_state_intact(tmp_path, clock):
+    with client(tmp_path) as api:
+        configure(api)
+        history = '/api/v2/cf-plan-versions'
+        ok(api.post('/api/v2/cf-plans?expectedVersion=1', json=plan()), 201)
+        original = ok(api.get(history + '/2'))['plans']
+        previous_undo = ok(api.get('/api/v2/undo/latest'))
+        endpoint = '/api/v2/cf-plans/confirm'
+        update = {'expectedVersion': 2, 'add': [], 'edit': [], 'remove': []}
+        assert api.post(endpoint, json=update).status_code == 422
+        assert api.post(endpoint, json={**update, 'edit': [plan('1000.00')]}).status_code == 204
+        assert api.post(endpoint, json={**update, 'edit': [plan('1200')], 'remove': ['rent']}).status_code == 422
+        assert api.post(endpoint, json={**update, 'expectedVersion': None, 'edit': [plan('1200')]}).status_code == 409
+        assert api.post(endpoint, json={**update, 'edit': [plan('1200')], 'remove': ['missing']}).status_code == 404
+        assert api.post(endpoint, json={
+            **update, 'add': [{**plan(), 'id': 'another-service'}], 'edit': [plan('1200.001')],
+        }).status_code == 422
+        assert ok(api.get(history))['currentVersion'] == 2
+        assert ok(api.get('/api/v2/monthly-plans')) == original
+        assert ok(api.get('/api/v2/undo/latest')) == previous_undo
+
+
+@pytest.mark.parametrize('schema_version', [2, 3])
+def test_confirm_legacy_cash_flow_plans_preserves_ledger_schema(tmp_path, monkeypatch, schema_version):
+    def provision(manager, workspace_id):
+        path = manager.path_for(workspace_id)
+        path.parent.mkdir(parents=True)
+        connection = sqlite3.connect(path, isolation_level=None)
+        connection.row_factory = sqlite3.Row
+        try:
+            connection.executescript(Path(schema_migration.__file__).with_name('schema.sql').read_text(encoding='utf-8'))
+            if schema_version == 3:
+                with transaction(connection):
+                    schema_migration.upgrade(connection)
+        finally:
+            connection.close()
+
+    monkeypatch.setattr(VaultManager, 'provision', provision)
+    with client(tmp_path) as api:
+        ok(api.post('/api/v2/commodities', json={'code': 'CNY', 'kind': 'currency', 'scale': 2, 'name': 'Fixture CNY'}), 201)
+        ok(api.post('/api/v2/monthly-plans', json=plan()), 201)
+        assert ok(api.post('/api/v2/cf-plans/confirm', json={
+            'expectedVersion': None, 'add': [], 'edit': [plan('1250')], 'remove': [],
+        })) is True
+        assert ok(api.get('/api/v2/monthly-plans'))[0]['amount'] == '1250'
+        assert api.get('/api/v2/health').json()['ledgerSchemaVersion'] == schema_version
+        assert api.get('/api/v2/cf-plan-versions').status_code == 409
+
+
 def provision_schema_four(manager, workspace_id):
     """Build the historical source independently of the default destination schema."""
     path = manager.path_for(workspace_id)
@@ -423,6 +503,9 @@ def test_investment_entry_comparison_and_vault_isolation(tmp_path, clock):
         auth = {'Authorization': f'Bearer {token}'}
         assert api.get('/api/v2/living-records', headers=auth).status_code == 403
         assert api.get('/api/v2/cf-plan-versions', headers=auth).status_code == 403
+        assert api.post('/api/v2/cf-plans/confirm', headers=auth, json={
+            'expectedVersion': 1, 'add': [plan()], 'edit': [], 'remove': [],
+        }).status_code == 403
         assert api.get(source + '/health', headers=auth).status_code == 404
         assert api.get(source + '/living-records').json()['data'][0]['id'] == living['id']
 

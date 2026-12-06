@@ -53,6 +53,12 @@ def write_plan(connection, item: MonthlyPlanV2, *, create: bool) -> None:
                            (key, str(item.repeat_every_months)))
 
 
+def remove_plan(connection, plan_id: str) -> None:
+    if not connection.execute('DELETE FROM monthly_plans_v2 WHERE id=?', (plan_id,)).rowcount:
+        raise LookupError('Monthly plan was not found.')
+    connection.execute('DELETE FROM app_metadata WHERE key=?', (REPEAT_PREFIX + plan_id,))
+
+
 def insert(connection, entry: dict) -> None:
     connection.execute(f'INSERT INTO {TABLE} VALUES(?,?,?,?,?,?)', (
         entry['version'], entry['effective_date'], entry['created_at'], entry['action'],

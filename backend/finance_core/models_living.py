@@ -48,6 +48,20 @@ class RestorePlan(PersonalModel):
     expected_version: Version = Field(alias='expectedVersion')
 
 
+class PlanChanges(PersonalModel):
+    expected_version: Version | None = Field(alias='expectedVersion')
+    add: list[MonthlyPlanV2]
+    edit: list[MonthlyPlanV2]
+    remove: list[str]
+
+    @model_validator(mode='after')
+    def validate_changes(self):
+        ids = [item.id for item in self.add + self.edit] + self.remove
+        if not ids or len(ids) != len(set(ids)):
+            raise ValueError('Confirm at least one change and submit each plan only once.')
+        return self
+
+
 class LivingBalance(PersonalModel):
     account_id: Identity = Field(alias='accountId')
     amount: Amount

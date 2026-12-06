@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { id, localDate } from '../api.js';
 import { selectedRecordedMonth } from '../navigation.js';
 import { orderedRecords } from '../records.js';
@@ -6,39 +6,77 @@ import { Button, Dialog, DialogError, Field, ListControls, MonthPicker, Panel, S
 import { useLedgerRead } from '../state.jsx';
 import LivingUpgradeNotice from '../LivingUpgradeNotice.jsx';
 
-function PlanForm({ fc, item, categories, onSaved, expectedVersion }) {
+const draftScope = 'cf-plan-update', editorScope = 'cf-plan-editor';
+
+function PlanEditor({ fc, item, categories, onStage, onClose }) {
   const initial = item || { amount: '', kind: 'income', dayOfMonth: 1, startDate: localDate(), recurringMonthly: true, category: '' };
   const [category, setCategory] = useState(categories.includes(initial.category) ? initial.category : '');
   const [interval, setInterval] = useState(initial.recurringMonthly ? String(initial.repeatEveryMonths || 1) : 'once');
+  const [error, setError] = useState(null);
+  const dirty = useRef(false);
   const currencies = (fc.data.commodities || []).filter(value => value.kind === 'currency' && value.status === 'active');
-  return <form className="resource-form monthly-plan-form" onChangeCapture={event => fc.markDirty(event.currentTarget)} onSubmit={async event => {
-    event.preventDefault(); const form = event.currentTarget, values = Object.fromEntries(new FormData(form));
-    const body = { ...values, category: values.category.trim(), id: item?.id || id('plan'), dayOfMonth: Number(values.dayOfMonth || initial.dayOfMonth), recurringMonthly: interval !== 'once', repeatEveryMonths: interval === 'once' ? 1 : Number(interval) };
-    if (!body.category) { fc.setNotice({ error: true, text: 'Enter a category name.' }); return; }
-    const path = expectedVersion ? '/cf-plans' : '/monthly-plans';
-    const result = await fc.ledger(`${path}${item ? '/' + encodeURIComponent(item.id) : ''}${expectedVersion ? `?expectedVersion=${expectedVersion}` : ''}`,
-      { method: item ? 'PUT' : 'POST', body }, item ? 'Monthly plan updated.' : 'Monthly plan added.');
-    if (result) { fc.clean(form); onSaved(); }
-  }}><fieldset disabled={fc.busy || fc.readonly}><div className="form-grid">
+  const currencyOptions = currencies.map(value => ({ value: value.code, label: value.code }));
+  if (initial.commodityCode && !currencies.some(value => value.code === initial.commodityCode)) {
+    currencyOptions.unshift({ value: initial.commodityCode, label: `${initial.commodityCode} (inactive)` });
+  }
+  const close = () => {
+    fc.clean(editorScope);
+    onClose();
+  };
+  const submit = event => {
+    event.preventDefault();
+    if (fc.busy || fc.readonly) return;
+    const values = Object.fromEntries(new FormData(event.currentTarget));
+    const name = values.name.trim(), categoryName = values.category?.trim();
+    const activeCurrency = currencies.some(value => value.code === values.commodityCode);
+    if (!name || !categoryName || !activeCurrency) {
+      setError({ error: true, text: !name ? 'Enter a plan name.' : !categoryName ? 'Enter a category name.' : 'Choose an active currency.' });
+      return;
+    }
+    onStage({ ...values, name: values.name, category: categoryName, id: item?.id ?? id('plan'),
+      dayOfMonth: Number(values.dayOfMonth || initial.dayOfMonth), recurringMonthly: interval !== 'once',
+      repeatEveryMonths: interval === 'once' ? 1 : Number(interval) });
+    close();
+  };
+  return <Dialog title={item ? 'Edit cash-flow plan' : 'Add cash-flow plan'} onClose={() => {
+    if (!dirty.current || confirm('Discard unsaved changes to this plan?')) close();
+  }}>
+    <DialogError notice={error}/>
+    <form className="monthly-plan-form" onChangeCapture={() => {
+      dirty.current = true; fc.markDirty(editorScope); setError(null);
+    }} onSubmit={submit}><fieldset disabled={fc.busy || fc.readonly}><div className="form-grid">
     <Field label="Name"><input name="name" required defaultValue={initial.name || ''}/></Field>
     <Select label="Cash flow" name="kind" defaultValue={initial.kind} options={[{ value: 'income', label: 'CF inflow' }, { value: 'expense', label: 'CF outflow' }]}/>
     <Field label="Planned amount"><input name="amount" required inputMode="decimal" defaultValue={initial.amount}/></Field>
-    <Select label="Currency" name="commodityCode" defaultValue={initial.commodityCode || currencies[0]?.code} options={currencies.map(value => ({ value: value.code, label: value.code }))}/>
+    <Select label="Currency" name="commodityCode" defaultValue={initial.commodityCode || currencies[0]?.code} options={currencyOptions}/>
     <Select label="Category" name={category ? 'category' : undefined} value={category} onChange={setCategory} options={[{ value: '', label: 'New category…' }, ...categories.map(value => ({ value, label: value }))]}/>
     {!category && <Field label="New category"><input name="category" required defaultValue={initial.category} placeholder="e.g. Salary or Housing"/></Field>}
     <Select label="Repeat interval" help="One occurrence every 1, 3, 6 or 12 months, anchored to the start month. One time uses only the start date. No actual payment or Journal entry is created." value={interval} onChange={setInterval} options={[{ value:'1',label:'Monthly' },{ value:'3',label:'Quarterly' },{ value:'6',label:'Semi-annual' },{ value:'12',label:'Annual' },{ value:'once',label:'One time' }]}/>
     {interval !== 'once' && <Field label="Due day (1–31)" help="The calendar day of each scheduled month, not a number of occurrences. Days 29–31 use the last valid day in shorter months. The first due date must be on or after the start date."><input name="dayOfMonth" type="number" min="1" max="31" required defaultValue={initial.dayOfMonth}/></Field>}
     <Field label="Start date"><input name="startDate" type="date" required defaultValue={initial.startDate}/></Field>
     <Field label="Note"><textarea name="note" rows={2} maxLength={4000} defaultValue={initial.note || ''}/></Field>
-  </div><p className="form-boundary">Forecast only. Plans never record actual cash flows or post Journal entries.</p>
-    <div className="actions"><Button type="submit" primary>{item ? 'Save plan' : 'Add plan'}</Button></div>
-  </fieldset></form>;
+    </div><p className="form-boundary">Forecast only. Save to the draft, then select Confirm on the plan list.</p>
+      <div className="actions"><Button type="submit" primary>Save to draft</Button></div>
+    </fieldset></form>
+  </Dialog>;
+}
+
+function planChanges(draft) {
+  const original = new Map(draft.original.map(item => [item.id, item]));
+  const ids = new Set(draft.plans.map(item => item.id));
+  return {
+    expectedVersion: draft.expectedVersion,
+    add: draft.plans.filter(item => !original.has(item.id)),
+    edit: draft.plans.filter(item => original.has(item.id) &&
+      Object.entries(item).some(([key, value]) => value !== original.get(item.id)[key])),
+    remove: draft.original.filter(item => !ids.has(item.id)).map(item => item.id),
+  };
 }
 
 function CategoryTotals({ report }) {
   const [query, setQuery] = useState(''), [sort, setSort] = useState('category'), [descending, setDescending] = useState(false);
   const categories = [...new Set((report?.categories || []).map(item => item.category))].map(category => ({ category }));
-  return <Panel title="Scheduled category totals" description="Backend-calculated forecasts for the selected month, not income received or spending incurred. Plan-list filters do not change these totals; currencies are never combined.">
+  return <Panel sectionKey="totals" title="Scheduled category totals" description="Backend-calculated forecasts for the selected month, not income received or spending incurred. Plan-list filters do not change these totals; currencies are never combined.">
     {!report ? <p>Plan totals are not available.</p> : <>
       {report.covered === false && <p role="status">Plan history covers only part of this month. The table shows known scheduled occurrences.</p>}
       {report.versions?.length > 0 && <p>Effective versions · {report.versions.map(version => `v${version}`).join(', ')}</p>}
@@ -51,7 +89,7 @@ function CategoryTotals({ report }) {
   </Panel>;
 }
 
-function PlanHistory({ fc, history, reset }) {
+function PlanHistory({ fc, history, updating }) {
   const [selected, setSelected] = useState(null);
   const read = useLedgerRead(fc, selected ? `/cf-plan-versions/${selected.version}` : null);
   if (!history) return null;
@@ -73,10 +111,10 @@ function PlanHistory({ fc, history, reset }) {
           ['category', 'Category'], ['startDate', 'Start date'], ['dayOfMonth', 'Due day'],
           ['repeatEveryMonths', 'Frequency', item => item.recurringMonthly ? `Every ${item.repeatEveryMonths} month(s)` : 'One time'],
         ]}/>
-        {selected.version < history.currentVersion && <div className="actions report-actions"><Button primary disabled={fc.busy || fc.readonly} onClick={async () => {
-          if (!fc.canLeave() || !confirm(`Restore v${selected.version} as v${selected.reviewedHead + 1}?`)) return;
+        {selected.version < history.currentVersion && <div className="actions report-actions"><Button primary disabled={updating || fc.busy || fc.readonly} onClick={async () => {
+          if (!confirm(`Restore v${selected.version} as v${selected.reviewedHead + 1}?`)) return;
           if (await fc.ledger(`/cf-plan-versions/${selected.version}/restore`, { method: 'POST', body: { expectedVersion: selected.reviewedHead } }, 'Plan restored as a new version.')) {
-            fc.discardChanges(); reset(); setSelected(null);
+            setSelected(null);
           }
         }}>Restore as a new version</Button></div>}
       </>}
@@ -88,45 +126,82 @@ function PlanHistory({ fc, history, reset }) {
 export default function MonthlyPlans({ fc }) {
   const plans = fc.data.plans || [], report = fc.data.versionedPlanReport || fc.data.planReport;
   const history = fc.data.planHistory, currentVersion = history?.currentVersion;
-  const categories = [...new Set(plans.map(item => item.category).filter(Boolean))].sort();
-  const [editing, setEditing] = useState(null), [editHead, setEditHead] = useState(null);
-  const [version, setVersion] = useState(0), [category, setCategory] = useState(''), [kind, setKind] = useState('');
-  const reset = () => { setEditing(null); setVersion(value => value + 1); };
-  const rows = plans.filter(item => (!category || item.category === category) && (!kind || item.kind === kind)).map(item => {
+  const [draft, setDraft] = useState(null), [editor, setEditor] = useState(null);
+  const [category, setCategory] = useState(''), [kind, setKind] = useState('');
+  const disabled = fc.busy || fc.readonly, displayedPlans = draft?.plans ?? plans;
+  const categories = [...new Set(displayedPlans.map(item => item.category).filter(Boolean))].sort();
+  const categoryFilter = categories.includes(category) ? category : '';
+  const changes = draft && planChanges(draft);
+  const pending = changes ? changes.add.length + changes.edit.length + changes.remove.length : 0;
+  const pendingIds = new Set(changes && [...changes.add, ...changes.edit].map(item => item.id));
+  const beginUpdate = async () => {
+    fc.setNotice(null);
+    // Read the plans from the same immutable version that Confirm will check.
+    const snapshot = currentVersion ? (await fc.run((api, workspaceId) => (
+      api.ledger(workspaceId, `/cf-plan-versions/${currentVersion}`)
+    ), null, { write: false, reload: false }))?.data : { version: null, plans };
+    if (snapshot) setDraft({ original: snapshot.plans, plans: snapshot.plans, expectedVersion: snapshot.version });
+  };
+  const stage = nextPlans => {
+    const next = { ...draft, plans: nextPlans };
+    const { add, edit, remove } = planChanges(next);
+    if (add.length || edit.length || remove.length) fc.markDirty(draftScope);
+    else fc.clean(draftScope);
+    setDraft(next);
+  };
+  const closeUpdate = () => { fc.clean(draftScope); setDraft(null); };
+  const confirmUpdate = async () => {
+    if (!pending || disabled) return;
+    const completed = await fc.run(async (api, workspaceId) => {
+      const result = await api.ledger(workspaceId, '/cf-plans/confirm', { method: 'POST', body: changes });
+      fc.setNotice({ text: result ? 'Cash-flow plan update confirmed.' : 'No changes to save.' });
+      return true;
+    }, null);
+    if (completed) closeUpdate();
+  };
+  const rows = displayedPlans.filter(item => (!categoryFilter || item.category === categoryFilter) && (!kind || item.kind === kind)).map(item => {
     const occurrence = report?.occurrences.find(value => value.planId === item.id);
-    return { ...item, dueDate: occurrence?.dueDate, scheduledAmount: occurrence?.amount };
+    return { ...item, pending: pendingIds.has(item.id), dueDate: occurrence?.dueDate, scheduledAmount: occurrence?.amount };
   });
   return <>
-    <Panel sectionKey="plan-editor" title={editing ? 'Edit cash-flow plan' : 'Cash-flow plans'} description="Plan expected inflows and outflows on a monthly, quarterly, semi-annual, annual or one-time schedule. A plan is not a transaction." action={editing && <Button type="button" onClick={() => { if (fc.canLeave()) { fc.discardChanges(); reset(); } }}>Cancel edit</Button>}>
-      {!history && <LivingUpgradeNotice fc={fc} feature="Cash-flow plan history and rollback"/>}
-      {history && <div className="living-batch-toolbar plan-version-summary">
+    <Panel sectionKey="manage" title="Manage plans" description="Forecast expected inflows and outflows on a monthly, quarterly, semi-annual, annual or one-time schedule."
+      action={<div className="actions plan-update-actions">
+        <Button type="button" primary={!draft} disabled={disabled || !!draft} onClick={beginUpdate}>Update plan</Button>
+        <Button type="button" disabled={disabled || !draft} onClick={() => setEditor({ item: null })}>Add plan</Button>
+        <Button type="button" primary={pending > 0} disabled={disabled || !pending} onClick={confirmUpdate}>Confirm</Button>
+        {draft && <Button type="button" disabled={fc.busy} onClick={() => {
+          if (!pending || confirm('Discard all unconfirmed cash-flow plan changes?')) { fc.setNotice(null); closeUpdate(); }
+        }}>Cancel update</Button>}
+      </div>}>
+      {history && <div className="living-batch-toolbar">
         <p><strong>Current CF plan schema v{currentVersion}</strong> · Effective {history.versions[0].effectiveDate} · {history.versions.length - 1} archived</p>
         <Button type="button" onClick={() => document.querySelector('#main-content [data-section-key="version-history"]')?.scrollIntoView({
           behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
         })}>View version history</Button>
       </div>}
-      <PlanForm key={`${editing?.id || 'new'}/${version}`} fc={fc} item={editing} categories={categories} onSaved={reset}
-        expectedVersion={editing ? editHead : currentVersion}/>
-    </Panel>
-    <Panel title="Manage plans"><MonthPicker fc={fc} value={selectedRecordedMonth(fc.route)} label="Forecast month"/>
-      <div className="plan-filters"><Select label="Category filter" value={category} onChange={setCategory} options={[{ value: '', label: 'All categories' }, ...categories.map(value => ({ value, label: value }))]}/><Select label="Cash flow filter" value={kind} onChange={setKind} options={[{ value: '', label: 'All flows' }, { value: 'income', label: 'CF inflow' }, { value: 'expense', label: 'CF outflow' }]}/></div>
+      {draft && <p role="status">{pending ? `${pending} pending ${pending === 1 ? 'change' : 'changes'}. Totals still use the confirmed plans.` : 'Add, edit, or delete a plan to enable Confirm.'}</p>}
+      <MonthPicker fc={fc} value={selectedRecordedMonth(fc.route)} label="Forecast month"/>
+      <div className="plan-filters"><Select label="Category filter" value={categoryFilter} onChange={setCategory} options={[{ value: '', label: 'All categories' }, ...categories.map(value => ({ value, label: value }))]}/><Select label="Cash flow filter" value={kind} onChange={setKind} options={[{ value: '', label: 'All flows' }, { value: 'income', label: 'CF inflow' }, { value: 'expense', label: 'CF outflow' }]}/></div>
       <Table caption="Cash-flow plans" rows={rows} rowKey="id" columns={[
-        ['name', 'Name'], ['category', 'Category'], ['kind', 'Cash flow', item => item.kind === 'income' ? 'CF inflow' : 'CF outflow'], ['amount', 'Planned amount'], ['commodityCode', 'Currency'],
+        ['name', 'Name', item => item.pending ? <>{item.name}<small>Pending confirmation</small></> : item.name],
+        ...(draft ? [['actions', 'Actions', item => <div className="actions">
+          <Button type="button" disabled={disabled} aria-label={`Edit ${item.name}`} onClick={() => setEditor({ item })}>Edit</Button>
+          <Button type="button" danger disabled={disabled} aria-label={`Delete ${item.name}`} onClick={() => {
+            if (confirm(`Remove "${item.name}" from the cash-flow plan?`)) stage(displayedPlans.filter(plan => plan.id !== item.id));
+          }}>Delete</Button>
+        </div>]] : []),
+        ['category', 'Category'], ['kind', 'Cash flow', item => item.kind === 'income' ? 'CF inflow' : 'CF outflow'], ['amount', 'Planned amount'], ['commodityCode', 'Currency'],
         ['repeatEveryMonths', 'Repeat interval', item => item.recurringMonthly ? ({1:'Monthly',3:'Quarterly',6:'Semi-annual',12:'Annual'})[item.repeatEveryMonths || 1] : 'One time'],
         ['dayOfMonth', 'Due day', item => item.recurringMonthly ? item.dayOfMonth : 'Start date'], ['startDate', 'Start date'],
-        ['dueDate', 'Scheduled this month', item => item.dueDate ? `${item.dueDate} · ${item.scheduledAmount}` : 'Not in known schedule'],
+        ['dueDate', 'Scheduled this month', item => item.pending ? '—' : item.dueDate ? `${item.dueDate} · ${item.scheduledAmount}` : 'Not in known schedule'],
         ['note', 'Note', item => item.note ? <details><summary>Note</summary><p className="note-text">{item.note}</p></details> : '—'],
-        ['actions', 'Actions', item => <div className="actions"><Button type="button" disabled={fc.busy || fc.readonly} onClick={() => {
-          if (fc.canLeave()) { fc.discardChanges(); setEditing(item); setEditHead(currentVersion); setVersion(value => value + 1); }
-        }}>Edit</Button><Button type="button" danger disabled={fc.busy || fc.readonly} onClick={async () => {
-          if (!fc.canLeave() || !confirm(`Remove "${item.name}" from the cash-flow plan?`)) return;
-          const path = currentVersion ? `/cf-plans/${encodeURIComponent(item.id)}?expectedVersion=${currentVersion}` : `/monthly-plans/${encodeURIComponent(item.id)}`;
-          if (await fc.ledger(path, { method: 'DELETE' }, 'Plan deleted.') && editing?.id === item.id) { fc.discardChanges(); reset(); }
-        }}>Delete</Button></div>],
       ]}/>
     </Panel>
+    {editor && <PlanEditor fc={fc} item={editor.item} categories={categories} onClose={() => setEditor(null)} onStage={item => {
+      stage(editor.item ? displayedPlans.map(plan => plan.id === item.id ? item : plan) : [...displayedPlans, item]);
+    }}/>}
     <CategoryTotals report={report}/>
-    {history ? <PlanHistory fc={fc} history={history} reset={reset}/> : <Panel title="Plan version history" sectionKey="version-history">
+    {history ? <PlanHistory fc={fc} history={history} updating={!!draft}/> : <Panel title="Plan version history" sectionKey="version-history">
       <LivingUpgradeNotice fc={fc} feature="Cash-flow plan history and rollback"/>
     </Panel>}
   </>;

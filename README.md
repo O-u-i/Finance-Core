@@ -1,32 +1,34 @@
 # Finance Core 3.13.0
 
-A local-first finance workbench for Investment and Living records. FC owns financial rules, exact calculations and each Vault's SQLite; it runs without FRAG, model providers or external financial services.
+A local-first workbench for investment accounting and household finances. Review balances in Overview, post entries in Investment, and record balances and plan cash flow in Living. Finance Core stores each Vault in local SQLite and uses exact decimal arithmetic. It runs without FRAG, model providers or external financial services.
 
 [![Original code: MIT](https://img.shields.io/badge/original_code-MIT-blue.svg)](LICENSE)
 [![GitHub repository](https://img.shields.io/badge/GitHub-Finance--Core-181717?logo=github)](https://github.com/O-u-i/Finance-Core)
 
-[Issues](https://github.com/O-u-i/Finance-Core/issues) · [Pull requests](https://github.com/O-u-i/Finance-Core/pulls)
+[Quick start](#first-use) · [Screenshots](#screenshots) · [Workflows](#usage) · [Verify and build](#verify-and-build)
 
-**Investment — Synthetic demo data**
+## Screenshots
 
-![Investment cash-flow workbench with synthetic demo data](docs/images/investment.png)
+All three screenshots use a synthetic demo Vault. Select an image to view it at full size.
 
-**Living — Synthetic demo data**
+### Overview dashboard
 
-![Living account balances with synthetic demo data](docs/images/living.png)
+Compare Living balances and liabilities with Investment cash. Account history
+distinguishes published records from earlier observations.
 
-## Features
+[![Overview with period controls, balance summaries, account history and account shares](docs/images/overview.png)](docs/images/overview.png)
 
-- Investment and Living workbenches with Workspace-scoped records and reports.
-- Exact financial calculations, draft validation and explicit posting.
-- Local Vault storage, backups and optional read-only evidence sharing with FRAG.
+### Investment cash flow
 
-## Technology
+Review posted cash activity for a month, with opening balances listed separately.
 
-- **UI:** React 19, JavaScript and Vite; desktop-first.
-- **API:** Python 3.12, FastAPI and Pydantic; Workspace-scoped `/api/v3`.
-- **Data:** local SQLite, canonical Decimal strings, explicit validation/posting and reversible operations where supported.
-- **Tools:** Node.js **22+**, npm and `uv`. Lockfiles pin dependencies.
+[![Investment Cash flow showing current-period activity and separate opening stock effects](docs/images/investment.png)](docs/images/investment.png)
+
+### Living cash-flow plans
+
+Stage cash-flow plan changes together, then confirm them as one new plan version.
+
+[![Living Cash-flow plans with pending changes and the Confirm button](docs/images/living.png)](docs/images/living.png)
 
 ## First use
 
@@ -80,27 +82,31 @@ loopback. `.env.example` lists supported variables for manual configuration.
 Optional `FINANCE_CORE_DATA_ROOT` selects the storage root.
 [Environment details](docs/md/01-fc-v3-api-env-loading.md).
 
-Start with a new empty **Sandbox** Vault for synthetic examples and a separate
-**Personal** Vault for real records. Complete **Master data** and **Settings**
-before entering records. Journal imports create drafts. Posting requires
-separate confirmation.
+Use an empty **Sandbox** Vault for synthetic examples and a separate **Personal**
+Vault for real records.
 
 ## Usage
 
-With FC running, use a second PowerShell window to check the API:
+Select your Sandbox and configure its currencies and accounts in **Master data**.
+Then try either workflow:
+
+- **Investment → Journal:** create a synthetic draft, validate and review it,
+  then post it explicitly. Inspect **Cash flow** or **Statements**.
+- **Living → Accounts & balances:** select **Record a balance** and set one
+  date. Open **Enter balance** for each account and enter a balance and source.
+  Select **Validate**, review any unplanned transactions, then select
+  **Confirm record** when validation passes. Compare published records in
+  **Monthly review**.
+
+Journal imports remain drafts until you post them. Forecasts do not post transactions.
+
+If the UI cannot connect, check the local API from a second PowerShell window:
 
 ```powershell
 Invoke-RestMethod 'http://127.0.0.1:8788/api/v3/health'
 ```
 
-A health response confirms the API is reachable, not that financial records are
-complete. Keep the new Sandbox selected and define its commodities/accounts in
-**Master data**, then try either workflow:
-
-- **Investment → Journal:** create a synthetic draft, validate/review it and post explicitly; inspect **Cash flow** or **Statements**.
-- In **Living → Accounts & balances**, select **Record a balance**. Set one date, open the arrow beside each amount, and enter each new balance and its source. Select **Validate**, review any unplanned transactions, and select **Confirm record** when validation passes. Compare published records in **Monthly review**.
-
-Journal imports remain drafts until separately posted; forecasts do not post transactions.
+A health response confirms that the API is reachable, not that financial records are complete.
 
 ### Overview
 
@@ -133,10 +139,15 @@ with its original month and confirmation status.
 
 ### Living and Investment reviews
 
-**Living → Cash-flow plans** shows the current version and **View version
-history**. Each Vault starts at v1. Edits and restores append a version.
-Restoring v2 while v4 is current saves the v2 contents as v5. Plan versions
-become effective on the next Shanghai calendar day.
+In **Living → Cash-flow plans**, select **Update plan** to add, edit, or delete
+items in a draft. Pending changes do not affect forecasts. Once the draft differs
+from the confirmed plans, select **Confirm** to save all changes together.
+**Cancel update** discards the draft.
+
+In schema 4 Vaults, confirmation creates one new plan version. Open
+**View version history** to review or restore an earlier plan. Restoring v2
+while v4 is current saves the v2 contents as v5. New plan versions become
+effective on the next Shanghai calendar day.
 
 **Living → Monthly review** compares observed net asset changes, volatility and
 cash-flow plans in **Record** and **Period** views. Set both warning percentages
@@ -210,6 +221,10 @@ unrelated Serve mappings.
 
 ## Update
 
+Before restarting or reloading, confirm or make a note of any pending plan
+changes you want to keep. Unconfirmed changes live only in the open page.
+After an update, start both the UI and API from the same checkout.
+
 1. In **Settings → Export & backup**, prepare and download the Vault backup. Verify it in your browser's Downloads and keep it **outside Git**, then stop FC. Schema 4 full backups use format 5.
 2. Review your local changes, then fetch and switch to the intended reviewed revision. Never overwrite local work blindly.
 3. Refresh dependencies and restart with the same data root and secret:
@@ -249,6 +264,13 @@ to view one or **Restore** to put it back in the Workspace picker.
 
 [Upgrade and rollback details](docs/md/13-living-records-and-plan-history.md#upgrade-and-rollback)
 
+## Technology
+
+- **UI:** React 19, JavaScript and Vite; desktop-first.
+- **API:** Python 3.12, FastAPI and Pydantic; Workspace-scoped `/api/v3`.
+- **Data:** local SQLite, canonical Decimal strings and reversible operations where supported.
+- **Tools:** Node.js **22+**, npm and `uv`. Lockfiles pin dependencies.
+
 ## Repository layout
 
 ```text
@@ -259,6 +281,7 @@ demo/tests/            UI behavior and development-server safety checks
 plugins/finance-core/  Official optional FRAG reader source
 public/                Branding and distribution license notices
 tools/                 Build, verification and synthetic browser helpers
+docs/images/           Reviewed workbench screenshots with synthetic data
 docs/md/               Usage, accounting and API notes
 docs/release/          Released OpenAPI contracts and pinned reader archives
 docs/architecture/     Architecture diagram and local viewer
@@ -272,7 +295,7 @@ Ignored `.local-data/`, `.local-acceptance/`, `test/`, `private/` and `.tmp/` ar
 - Admin sign-in uses an HttpOnly, SameSite session cookie. Scoped access tokens belong in authorized local backend clients, never browser storage, chat or Git.
 - The UI development server serves UI inputs, not backend files, Vault storage or private/test directories. `public/` is public and copied into builds: never store private files there. This is not an operating-system sandbox.
 - Missing observations and external completeness stay **unknown**, not invented zeroes. Reports retain separate currencies; forecasts never create transactions or payments.
-- Backups, exports, credentials, journals, screenshots and personal plans stay outside Git. Tests use isolated synthetic data, never an existing personal Vault.
+- Backups, exports, credentials, real journals, personal plans and personal-Vault screenshots stay outside Git. The README screenshots and automated tests use isolated synthetic data.
 - No bank/broker/market connectors, trading, transfers, automatic deployment or production migration are included. Local application checks cannot guarantee security against a compromised OS, browser, dependency or public server configuration.
 
 [Unified accounting](docs/md/05-unified-personal-accounting.md) · [Opening balances](docs/md/06-opening-balances-and-notes.md) · [Economic evidence](docs/md/10-economic-evidence-and-debt-timing.md) · [Month-to-date review](docs/md/11-month-to-date-review.md)
@@ -289,7 +312,7 @@ Ignored `.local-data/`, `.local-acceptance/`, `test/`, `private/` and `.tmp/` ar
 
 In **Settings → Read-only connections → New connection**, choose one Vault and the items you want to share. Copy the access token for a local app such as Portfolio-Lab, or expand **FRAG configuration** to copy the matching VS Code configuration. You can reopen the details from **Settings → Issued access**. In VS Code, use **FRAG: Connect Finance Core**, check the connection and explicitly authorize the smaller evidence selection. Keep owner credentials in Finance Core.
 
-The local **FC product 3.13.0 / reader API 3.12.0** candidate pairs with official reader **1.12.0 / protocol 2**. The existing FRAG Host pins reader 1.11.0 and API 3.11.0 and needs a matching Host update. Overview, cash-flow plan history and Living record operations require an FC owner session.
+**FC 3.13.0 / API 3.12.0** pairs with official reader **1.12.0 / protocol 2**. Use a FRAG Host that supports that pairing. Overview, cash-flow plan history and Living record operations require an FC owner session.
 
 [Reader access and authorization](docs/md/12-financial-reader-access.md) · [Plugin contract](docs/md/02-frag-finance-core-plugin.md) · [OpenAPI](docs/release/finance-core-v3.13.0-openapi.json)
 

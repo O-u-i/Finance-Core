@@ -61,6 +61,7 @@ exports/
 !public/branding/launcher-logo.png
 !docs/architecture/finance-core-overview/finance-core-overview-light-2048.png
 # Reviewed README screenshots contain synthetic demo data only.
+!docs/images/overview.png
 !docs/images/investment.png
 !docs/images/living.png
 *.jpg

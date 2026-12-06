@@ -27,7 +27,7 @@ export const configurationViews = ['overview', 'master', 'settings'];
 const sections = {
   journal: [['drafts','Unposted drafts'],['entries','Posted journal']],
   assets: [['valuations','Asset valuations'],['liabilities','Personal liabilities']],
-  plans: [['plan-editor','Cash-flow plans'],['manage','Manage plans'],['totals','Scheduled category totals'],['version-history','Plan version history']],
+  plans: [['manage','Manage plans'],['totals','Scheduled category totals'],['version-history','Plan version history']],
   monthlyreview: [['review','Investment monthly review'],['close','Consolidated month close']],
   legacyreview: [['comparison','Three-month comparison'],['coverage','Corrections and coverage']],
   livingdata: [['import','Import legacy monthly observations'],['export','Living export']],
