@@ -340,6 +340,13 @@ class CompatibleChartHistory(ComparisonHistory):
     earlier_categories: list[Literal['living-balance', 'living-liability']] = Field(alias='earlierCategories')
 
 
+class EarlierToPublished(PersonalModel):
+    opening: OverviewBalance
+    closing: Money
+    end_date: ObservedDate = Field(alias='endDate')
+    delta: Money
+
+
 class ComparisonCurrency(PersonalModel):
     currency: str
     formulas: dict[str, str]
@@ -350,6 +357,8 @@ class ComparisonCurrency(PersonalModel):
     plans: PlanWindow
     movement: OverviewMovements
     earlier_living: EarlierLiving | None = Field(default=None, alias='earlierLiving')
+    retained_living: EarlierLiving | None = Field(default=None, alias='retainedLiving')
+    earlier_to_published: dict[Literal['balance', 'liabilities'], EarlierToPublished] | None = Field(default=None, alias='earlierToPublished')
     earlier_total_assets: OverviewAssetTotal | None = Field(default=None, alias='earlierTotalAssets')
 
 

@@ -16,6 +16,10 @@ In ledger schema 4, the first plan version is v1. Each confirmed update, restore
 
 **Overview** and **Living → Monthly review** show earlier per-account readouts in **Period** and **Record** when published Living records do not cover the measure. Each readout shows the dates or months of its confirmed inputs. A partial subtotal covers only the available confirmed accounts. A per-account change requires complete boundaries with the same account set. Record uses each account's latest and prior observations. Period uses observations through the selected end and before the start, with at least one confirmed observation in the selected period for a change. Earlier monthly observations enter the readout at month end and keep their month label. Published-record statistics and cash reconciliation use complete same-date records. The two report endpoints expose the earlier readouts in `earlierLiving`.
 
+In **Overview**, the Living balance and liability cards also show the latest retained per-account subtotal through the selected end in both views. The subtotal keeps its observation dates and is labeled **Partial** when some inputs are missing. The owner report exposes these readouts in `retainedLiving`.
+
+Overview prefers a published comparison. When the opening published record is missing, `earlierToPublished` can supply a card-level `Δ` from the latest earlier observations eligible at the opening cutoff. The inputs must be confirmed and cover the same accounts for that currency and measure, including the applicable classification and asset links. Period uses an opening before the selected start and a published closing observation inside the window. Record uses an opening before the latest published observation. The cards label the change **Earlier → Published** and give the observation dates used. The earlier subtotal displayed on the card can include newer observations than the opening used for `Δ`. Published records supply the movement statistics and cash reconciliation.
+
 Overview uses the same four charts in both modes. **Record** leaves the Period date controls visible and disabled while Currency remains selectable. Its Account history includes older eligible observation dates and posted cash entries, even when the summary compares only the latest records. **Period** shows history for the selected window and its opening context. Earlier observations and published balances use separately labeled series, with no line connecting the two sources. Account shares follow the selected summary source for each balance category. Pending points stay gaps, and earlier balances never become published samples or verified cash movements. In a Vault below schema 4, **Record** explains how to create a compatible copy.
 
 | Basis | Balance change | Variance samples |
@@ -94,19 +98,23 @@ failing step in this order, using a synthetic or explicitly approved copy:
 2. **Read:** for the same Workspace, currency and dates, compare
    `balance-records` and `monthly-observations` with the owner-session
    `reports/living-review` and `reports/overview-comparison` responses.
-   `earlierLiving` carries earlier boundaries; `movement` and `history` keep
-   published-record semantics. Check the plan's effective dates before treating
-   an uncovered plan as zero, and the saved valuation month before treating an
-   asset as pending. Never use purchase cost as a valuation.
+   `earlierLiving` carries fallback boundaries. In both views, `retainedLiving`
+   carries earlier amounts alongside a published summary. `earlierToPublished`
+   identifies a comparison with a retained opening and a published close.
+   `movement` and `history` describe published Living records and posted cash. Check the plan's
+   effective dates before treating an uncovered plan as zero, and the saved
+   valuation month before treating an asset as pending. Never use purchase cost
+   as a valuation.
 3. **Plot:** use `chartHistory` if present, otherwise `history`. Check that
    each `series[].points` (and `recordLabels` when present) aligns with `dates`.
    Look for exact decimal strings, `null` gaps and one point per same-day
-   Investment entry in Record mode. Month-only inputs enter at month end;
+   Investment entry in Record mode. Month-only inputs enter at month end.
+   Period includes the retained opening dates used for comparison.
    `earlierCategories` identifies categories with retained observations. Where a
    category contains both sources, its retained series IDs start with `earlier:`.
    If a restored balance has `earlierLiving` but no `chartHistory`, check the
-   running backend's OpenAPI for `ComparisonCurrency.chartHistory`. The app
-   version label alone cannot tell whether the right backend code is running.
+   running backend's OpenAPI for `ComparisonCurrency.chartHistory`. For the
+   newer card comparison, check for `ComparisonCurrency.earlierToPublished`.
 4. **Render:** in the isolated app, select an earlier Period, then switch to
    Record and back. The filters and four chart frames should stay in place,
    the date controls should disable only in Record, and omitted values should

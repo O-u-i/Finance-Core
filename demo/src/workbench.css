@@ -281,6 +281,7 @@ button.t-account-card:hover { background:#FAFCFD; border-color:var(--accent); tr
 .overview-metric dt { display:flex; align-items:center; gap:8px; color:var(--tone-ink); font-size:15px; font-weight:600; }
 .overview-metric dd { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; min-width:0; margin:12px 0 0; font-variant-numeric:tabular-nums; }
 .overview-metric-currency { min-width:0; block-size:6.5rem; overflow:auto; scrollbar-width:thin; }
+.overview-metrics:has(.overview-retained,.overview-delta-source) .overview-metric-currency { block-size:auto; min-block-size:8.25rem; overflow:visible; }
 .overview-metric-value { display:flex; flex-wrap:wrap; align-items:baseline; min-width:0; gap:4px 8px; color:var(--tone-ink); }
 .overview-metric-value strong { min-width:0; max-width:100%; font-size:25px; line-height:1.2; font-weight:650; overflow-wrap:anywhere; }
 .overview-metric-value strong[data-long] { font-size:20px; }
@@ -288,7 +289,8 @@ button.t-account-card:hover { background:#FAFCFD; border-color:var(--accent); tr
 .overview-metric small { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 6px; margin-top:6px; color:var(--tone-ink); font-size:13px; font-weight:400; }
 .overview-metric small>span { min-width:0; overflow-wrap:anywhere; }
 .overview-delta-value strong { font-weight:600; }
-.overview-delta-basis { font-size:12px; }
+.overview-delta-basis,.overview-delta-source { font-size:12px; }
+.overview-delta-source { flex-basis:100%; }
 .overview-partial { display:inline-block; color:#7A4D11; background:#FFF3DA; border:1px solid #DDC398; padding:1px 5px; margin-left:6px; border-radius:3px; font-size:11px; line-height:1.4; font-weight:500; vertical-align:middle; }
 .living-review-filters { margin-bottom:16px; }
 .living-review-currency { padding:20px 0; border-top:1px solid var(--line); }
@@ -423,6 +425,7 @@ button.t-account-card:hover { background:#FAFCFD; border-color:var(--accent); tr
 @media (max-width:1100px) {
   .overview-metric { padding:16px 12px; }
   .overview-metric-currency { block-size:8rem; }
+  .overview-metrics:has(.overview-retained,.overview-delta-source) .overview-metric-currency { min-block-size:9.5rem; }
   .overview-metric-value strong { font-size:22px; }
   .overview-metric dt { font-size:14px; }
 }

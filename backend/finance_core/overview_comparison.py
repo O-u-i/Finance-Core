@@ -2,14 +2,18 @@
 from collections import defaultdict
 from datetime import date, timedelta
 from decimal import Decimal
+from functools import cache
 
 from finance_core.balance_movement import movement, sample_statistics
-from finance_core.earlier_living import LIVING_SERIES, add_earlier_chart_series, earlier_chart_days, earlier_living, ordered_balances
+from finance_core.earlier_living import (
+    LIVING_SERIES, add_earlier_chart_series, boundary_date, earlier_chart_days, earlier_group, earlier_living,
+    ordered_balances, read_boundary,
+)
 from finance_core.ledger import decimal_add, decimal_mul, decimal_sub, decimal_sum, quantize_ratio
 from finance_core.living_review import balance_point, living_review, scope_accounts
 from finance_core.models_v2 import canonical_decimal
 from finance_core.monthly_plans import plan_summary, versioned_plan_window
-from finance_core.overview import sum_titles, total_assets
+from finance_core.overview import living_inputs, sum_titles, total_assets
 from finance_core.overview_history import account_history
 from finance_core.personal_finance import effective_date, ledger_at
 
@@ -109,6 +113,50 @@ def asset_balance(currency, scope, latest):
             'accounts': len(eligible), 'unresolvedAccounts': 0}, eligible
 
 
+def earlier_to_published(start, basis, state, records, balances):
+    """Compare retained coverage to a published close when no published opening exists."""
+    if not records or not balances or (basis == 'record' and len(records) > 1):
+        return {}
+    first_day = date.fromisoformat(records[0]['observedDate'])
+    boundary = first_day if basis == 'record' else start
+    owner = (state.get('settings') or {}).get('reportingPartyId')
+    if boundary == date.min or first_day < boundary or not owner or any(row['ownerPartyId'] != owner for row in records):
+        return {}
+    cutoff = boundary - timedelta(days=1)
+    currencies, _, _, links = living_inputs(cutoff, state, balances)
+
+    def members(scope, currency, kind):
+        return {(row['accountId'], row['cash']) for row in scope
+                if row['currency'] == currency and row['type'] == kind and not row['linked']}
+
+    @cache
+    def eligible(day, currency, kind):
+        scope = scope_accounts(state['accounts'], state['assets'], owner, date.fromisoformat(day))
+        return members([row for row in scope if row['classified']], currency, kind)
+
+    results = {}
+    for currency, scope in currencies.items():
+        for measure, _, _, kind in LIVING_SERIES:
+            group, unresolved = earlier_group(scope, links, kind)
+            opening = read_boundary(group, unresolved)
+            if not opening['complete']:
+                continue
+            opening_scope = eligible(cutoff.isoformat(), currency, kind)
+            if {account['id'] for account, _, _ in group} != {key for key, _ in opening_scope}:
+                continue
+            if any(members(row['scope'], currency, kind) != opening_scope for row in records):
+                continue
+            if any(account['id'] not in {key for key, _ in eligible(row['observedDate'], currency, kind)}
+                   for account, row, _ in group):
+                continue
+            _, _, closing = balance_point(records[-1], currency, measure)
+            results.setdefault(currency, {})[measure] = {
+                'opening': opening, 'closing': canonical_decimal(closing), 'endDate': records[-1]['observedDate'],
+                'delta': canonical_decimal(decimal_sub(closing, Decimal(opening['knownSubtotal']))),
+            }
+    return results
+
+
 def overview_comparison(start: date, end: date, basis: str, state: dict, records: list, versions: list, observations: list) -> dict:
     owner = (state.get('settings') or {}).get('reportingPartyId')
     scope = scope_accounts(state['accounts'], state['assets'], owner, end)
@@ -132,6 +180,7 @@ def overview_comparison(start: date, end: date, basis: str, state: dict, records
 
     records = [item for item in records if item['observedDate'] <= end.isoformat()]
     latest = records[-1] if records else None
+    mixed_changes = earlier_to_published(start, basis, state, records, earlier_balances)
     records_by_date = {item['observedDate']: item for item in records}
     plan_start, plan_end = (date.fromisoformat(review[key]) for key in ('startDate', 'endDate'))
     covered, used, occurrences = versioned_plan_window(versions, plan_start, plan_end) if basis == 'period' or len(records) > 1 else (False, [], [])
@@ -163,6 +212,12 @@ def overview_comparison(start: date, end: date, basis: str, state: dict, records
         asset_inputs, asset_accounts = asset_balance(currency, scope, latest)
         asset_total = total_assets(currency, asset_inputs, currency_assets, state, end)
         earlier_readout = measures.get('earlierLiving')
+        available_earlier = earlier.get(currency, {})
+        retained_living = {
+            name: pair for name, pair in available_earlier.items()
+            if name not in (earlier_readout or {}) and pair['closing']['knownSubtotal'] is not None
+        } or None
+        mixed = mixed_changes.get(currency)
         earlier_balance = (earlier_readout or {}).get('balance')
         earlier_assets = total_assets(currency, earlier_balance['closing'], currency_assets, state, end) if (
             earlier_balance and earlier_balance['closing']['knownSubtotal'] is not None) else None
@@ -188,7 +243,12 @@ def overview_comparison(start: date, end: date, basis: str, state: dict, records
             cash_records=cash_records,
         )
         published_history(history, chart_records, currency)
-        chart_history = compatible_chart_history(plot_start, plot_end, currency, earlier_readout,
+        earlier_start = plot_start
+        if basis == 'period':
+            openings = [pair['opening']['lastDate'] for source in (retained_living, mixed)
+                        for pair in (source or {}).values() if pair['opening']['lastDate']]
+            earlier_start = min([plot_start, *(date.fromisoformat(boundary_date(day)) for day in openings)])
+        chart_history = compatible_chart_history(earlier_start, plot_end, currency, earlier_readout,
                                                  earlier_balances, state, ledger, blocked, chart_records, cash_records)
         plan_items = [item for item in occurrences if item['currency'] == currency]
         plan = plan_summary(covered, used, plan_items)
@@ -207,6 +267,7 @@ def overview_comparison(start: date, end: date, basis: str, state: dict, records
         biggest_cash = max(ranked_events, key=lambda item: item[3].copy_abs(), default=None)
         items.append({
             'currency': currency, 'history': history, 'chartHistory': chart_history, 'plans': plan, 'earlierLiving': earlier_readout,
+            'retainedLiving': retained_living, 'earlierToPublished': mixed,
             'earlierTotalAssets': earlier_assets, 'movement': {
                 **{name: measures[name] for name in ('balance', 'liabilities', 'wealth')}, 'investmentCash': investment,
             },

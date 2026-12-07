@@ -117,12 +117,14 @@ Each currency has its own balances, plan, account history, shares and statistics
 The account-history selector supports up to five lines with keyboard inspection.
 
 On schema 4, **Period** and **Record** show earlier per-account balances when a
-published record does not cover the measure. **Account history** can show
-earlier observations alongside published records on separate lines, even when
-the summary and **Account shares** use a published balance. The amounts retain
-their observation dates or months and show partial coverage where inputs are
-missing. **Record** keeps the same charts and disables the date controls;
-Currency still applies.
+published record does not cover the measure. The Living balance and liability
+cards also show retained amounts and their observation dates beneath published
+amounts in both views. When the opening published record is missing, a complete
+set of confirmed earlier observations can supply the opening for `Δ` if the
+account scope matches. The cards show the dates and label this comparison
+**Earlier → Published**. **Account history** uses separate lines for the two
+sources. **Record** keeps the charts and disables the date controls while
+Currency remains available.
 
 In **Investment** or **Living**, select the up chevron at the bottom right to
 return to the header without leaving the current page. Select **Overview** there

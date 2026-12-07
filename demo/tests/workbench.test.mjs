@@ -324,6 +324,35 @@ test('Overview shows separate currencies, backend statistics and only the larges
     assert.match(legacy, /Earlier wallet: 100 %/);
     assert.match(legacy, /<polyline/);
   }
+  const primary = report.currencies[0];
+  const published = {
+    ...primary, plans: { ...primary.plans, versions: [] },
+    living: { ...primary.living,
+      balance: { ...primary.living.balance, knownSubtotal: '70', complete: true, lastChange: null },
+      liabilities: { ...emptyGroup, knownSubtotal: '500', complete: true } },
+    movement: { balance: { closing: '70', startDate: null, endDate: '2026-09-30' },
+      liabilities: { closing: '500', startDate: null, endDate: '2026-09-30' } },
+    retainedLiving: { balance: earlier, liabilities: { ...earlier,
+      closing: { ...earlier.closing, knownSubtotal: '0', complete: true, earliestDate: '2026-08', lastDate: '2026-08' } } },
+  };
+  const renderSummary = (basis, item) => render(OverviewResults, { report: { ...report, basis, currencies: [item] } })
+    .match(/<dl class="overview-metrics".*?<\/dl>/s)?.[0];
+  const summary = renderSummary('record', published);
+  assert.match(summary, /<strong>70<\/strong>/);
+  assert.match(summary, /<strong>500<\/strong>/);
+  assert.match(summary, /No prior published record/);
+  assert.match(summary, /Earlier observations · Partial<\/span><span><strong>15\.75<\/strong> · 2026-09-14/);
+  assert.match(summary, /Earlier observations<\/span><span><strong>0<\/strong> · 2026-08 month-end/);
+  assert.doesNotMatch(summary, /\+3\.5/);
+  for (const basis of ['period', 'record']) {
+    const mixed = renderSummary(basis, { ...published, earlierToPublished: { balance: {
+      opening: { ...earlier.opening, knownSubtotal: '15.75' }, closing: '70', endDate: '2026-09-30', delta: '54.25',
+    } } });
+    assert.match(mixed, /<strong>70<\/strong>/);
+    assert.match(mixed, /Earlier observations · Partial<\/span><span><strong>15\.75<\/strong> · 2026-09-14/);
+    assert.match(mixed, /title="Published 70 − earlier 15\.75"/);
+    assert.match(mixed, /\+54\.25<\/strong><\/span> <span class="overview-delta-basis">2026-08 month-end → 2026-09-30<\/span><span class="overview-delta-source">Earlier → Published/);
+  }
   const missing = render(OverviewResults, {report:{...report,basis:'record',currencies:[report.currencies[0]]},
     currencyCodes:['CNY', 'USD'], selectedCurrency:'USD'});
   assert.match(missing, /Charts in USD/);

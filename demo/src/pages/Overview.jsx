@@ -49,7 +49,12 @@ function Summary({ label, tone, rows }) {
           aria-label={row.partialReason ? `Partial. ${row.partialReason}` : undefined}>Partial</span>}</div>
       {row.earlierDates && <small>Earlier observations · {row.earlierDates}</small>}
       {row.hasChange && <small title={row.changeFormula}><span className="overview-delta-value">Δ&nbsp;<strong>{overviewAmount(row.change, true)}</strong></span>{' '}
-        <span className="overview-delta-basis">{row.comparisonLabel || (tone === 'living' ? 'vs prior records' : 'last cash entry')}</span></small>}
+        <span className="overview-delta-basis">{row.comparisonLabel || (tone === 'living' ? 'vs prior records' : 'last cash entry')}</span>
+        {row.comparisonSource && <span className="overview-delta-source">{row.comparisonSource}</span>}</small>}
+      {row.retained?.knownSubtotal != null && <small className="overview-retained">
+        <span>Earlier observations{!row.retained.complete && ' · Partial'}</span>
+        <span><strong>{overviewAmount(row.retained.knownSubtotal)}</strong> · {earlierBalanceDates(row.retained)}</span>
+      </small>}
     </div>)}</dd></div>;
 }
 
@@ -147,15 +152,26 @@ export function OverviewResults({ report, selectedCurrency = 'all', currencyCode
             comparisonLabel: earlier.delta != null ? `from ${earlierBalanceDates(earlier.opening)}` : '' };
         }
         const measure = item.movement?.[name];
+        const mixed = measure?.delta == null ? item.earlierToPublished?.[name] : null;
+        const noPriorPublished = report.basis === 'record' && tone === 'living' && measure?.closing != null && !measure.startDate;
         const dates = measure?.startDate && measure?.endDate
           ? (name === 'investmentCash' && report.basis === 'record' && measure.startDate === measure.endDate
             ? `Same-day entries · ${measure.endDate}` : `${measure.startDate} → ${measure.endDate}`)
-          : 'Comparison unavailable';
+          : noPriorPublished ? 'No prior published record' : 'Comparison unavailable';
         const showChange = data.hasChange && (item.movement ? !!measure : data.change != null);
         return { ...data, hasChange: showChange, currency: item.currency, partial: data.complete === false && data.amount != null,
+          retained: isAssets ? null : item.retainedLiving?.[name]?.closing,
           partialReason: missingValuationLabel(data),
-          formula: item.formulas?.[key], changeFormula: measure ? 'Closing balance − opening balance for comparable records' : item.formulas?.[key + 'Delta'],
-          comparisonLabel: measure ? `${measure.coverage === 'estimated' ? 'Estimated · ' : measure.coverage === 'scope-changed' ? 'Scope changed · ' : ''}${dates}` : data.comparisonLabel };
+          formula: item.formulas?.[key],
+          ...(mixed ? {
+            change: mixed.delta,
+            changeFormula: `Published ${overviewAmount(mixed.closing)} − earlier ${overviewAmount(mixed.opening.knownSubtotal)}`,
+            comparisonLabel: `${earlierBalanceDates(mixed.opening)} → ${mixed.endDate}`,
+            comparisonSource: 'Earlier → Published',
+          } : {
+            changeFormula: measure ? 'Closing balance − opening balance for comparable records' : item.formulas?.[key + 'Delta'],
+            comparisonLabel: measure ? `${measure.coverage === 'estimated' ? 'Estimated · ' : measure.coverage === 'scope-changed' ? 'Scope changed · ' : ''}${dates}` : data.comparisonLabel,
+          }) };
       })}/>) }
       </dl>
     </div>
@@ -185,7 +201,9 @@ export function OverviewResults({ report, selectedCurrency = 'all', currencyCode
         ]}/>
         <dl className="overview-provenance"><div><dt>Living balance · {item.currency}</dt><dd>{balance.knownAccounts} / {balance.accounts} accounts recorded
           <small>Observed {earlier ? earlierBalanceDates(balance) : `${value(balance.earliestDate)} to ${value(balance.lastDate)}`} · recorded {recordedTime(balance.lastRecordedAt)}</small>
-          <small>{item.movement && !earlier ? 'Δ compares complete published dates with matching account scope.' : 'Δ compares observed amounts for the same account set.'}</small></dd></div>
+          <small>{item.earlierToPublished?.balance ? 'Δ uses confirmed earlier balances as the opening.'
+            : item.movement && !earlier ? 'Δ compares complete published dates with matching account scope.'
+              : 'Δ compares observed amounts for the same account set.'}</small></dd></div>
           <div><dt>Living assets · {item.currency}</dt><dd>{(earlier ? item.formulas?.earlierLivingAssets : item.formulas?.livingAssets) || 'Formula unavailable'}<small>Monthly valuations: {assetTotal?.valuationMonths.join(', ') || 'None'} · {assetTotal?.missingValuations ?? 'Unknown'} missing.
             Account scope and valuations use the selected cutoff. Only confirmed valuations count.</small></dd></div>
           <div><dt>Investment cash · {item.currency}</dt><dd>{item.movement ? 'As of' : 'Dated'} {value(item.investment.lastCashDate)}
@@ -197,7 +215,8 @@ export function OverviewResults({ report, selectedCurrency = 'all', currencyCode
         </dl>
         </React.Fragment>;
       })}
-      {selected.some(item => item.earlierLiving) && <p className="overview-note">Earlier amounts use their own observation dates or month ends. Only published Living records contribute to change statistics.</p>}
+      {selected.some(item => item.earlierLiving || item.retainedLiving || item.earlierToPublished) &&
+        <p className="overview-note">Earlier amounts use their own observation dates or month ends. Living change statistics use published records.</p>}
       <p className="overview-note">{report.basis ? 'Variance uses adjacent changes in squared currency units. Record uses up to three comparable points. Period uses the selected dates and daily Investment cash movements.' :
         'Legacy statistics use the amounts in individual observations and entries.'} Unavailable values appear as a dash.</p>
       <dl className="overview-provenance"><div><dt>Sharpe ratio</dt><dd title="(mean portfolio return − risk-free rate) / standard deviation of portfolio returns">{overviewAmount(report.performance.sharpe)}</dd></div>

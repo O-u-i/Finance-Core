@@ -34,12 +34,18 @@ def ordered_balances(observations: list[dict]) -> list[dict]:
 
 
 def read_boundary(group: list, unresolved: int) -> dict:
-    readout = balance_group(group, unresolved)
+    readout = balance_group([(account, current, None) for account, current, _ in group], unresolved)
     known = [row for account, row, _ in group if row and row['confirmed'] and account.get('classificationConfirmed', True)]
     if known:
         readout['earliestDate'] = min(known, key=balance_order)['originalDate']
         readout['lastDate'] = max(known, key=balance_order)['originalDate']
     return readout
+
+
+def earlier_group(scope: dict, links: set, kind: str) -> tuple[list, int]:
+    members = [(account, current, previous) for account, current, previous in scope.get('livingAccounts', [])
+               if account['type'] == kind and (kind != 'asset' or account['id'] not in links)]
+    return members, scope.get('unresolvedEnded', {}).get(kind, 0)
 
 
 def earlier_living(start: date, end: date, basis: str, state: dict, observations: list[dict]) -> dict:
@@ -52,26 +58,20 @@ def earlier_living(start: date, end: date, basis: str, state: dict, observations
     if basis == 'period' and start > date.min:
         opening, _, _, opening_links = living_inputs(start - timedelta(days=1), state, balances)
 
-    def group_by_kind(rows, links, currency, kind):
-        row = rows.get(currency, {})
-        members = [(account, current, previous) for account, current, previous in row.get('livingAccounts', [])
-                   if account['type'] == kind and (kind != 'asset' or account['id'] not in links)]
-        return members, row.get('unresolvedEnded', {}).get(kind, 0)
-
     results = {}
     for currency in sorted(closing.keys() | opening.keys()):
         measures = {}
-        for measure, kind in [('balance', 'asset'), ('liabilities', 'liability')]:
-            latest, latest_gap = group_by_kind(closing, closing_links, currency, kind)
+        for measure, _, _, kind in LIVING_SERIES:
+            latest, latest_gap = earlier_group(closing.get(currency, {}), closing_links, kind)
             if basis == 'record':
                 prior = [(account, previous, None) for account, _, previous in latest
                          if not previous or active_in(account, previous['observedDate'][:7])]
                 prior_gap = latest_gap
             else:
-                prior, prior_gap = group_by_kind(opening, opening_links, currency, kind)
+                prior, prior_gap = earlier_group(opening.get(currency, {}), opening_links, kind)
             # The published paths continue to own all comparable-record statistics.
-            first = read_boundary([(account, current, None) for account, current, _ in prior], prior_gap)
-            last = read_boundary([(account, current, None) for account, current, _ in latest], latest_gap)
+            first = read_boundary(prior, prior_gap)
+            last = read_boundary(latest, latest_gap)
             if first['knownSubtotal'] is None and last['knownSubtotal'] is None:
                 continue
             inside_window = last['lastDate'] and (basis == 'record' or boundary_date(last['lastDate']) >= start.isoformat())
@@ -135,9 +135,8 @@ def add_earlier_chart_series(history, currency, state, balances, days, fallback)
                 scopes, _, _, linked = living_inputs(as_of, state, balances)
                 inputs[as_of] = scopes.get(currency, {}), linked
             scope, linked = inputs[as_of]
-            group = [(account, current, prior) for account, current, prior in scope.get('livingAccounts', [])
-                     if account['type'] == kind and (kind != 'asset' or account['id'] not in linked)]
-            total = balance_group(group, scope.get('unresolvedEnded', {}).get(kind, 0))
+            group, unresolved = earlier_group(scope, linked, kind)
+            total = balance_group(group, unresolved)
             if total['complete']:
                 points[index] = total['knownSubtotal']
             for account, current, _ in group:

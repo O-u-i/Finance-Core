@@ -466,6 +466,54 @@ def test_overview_asset_cutoff_does_not_count_a_new_link_twice(tmp_path, clock):
             assert result['formulas']['livingAssets'] == 'Fixture property valuation × ownership share'
 
 
+@pytest.mark.parametrize('opening', ['pending', 'missing', 'same-day', 'linked', 'zero'])
+def test_overview_mixed_delta_requires_a_comparable_earlier_opening(tmp_path, clock, opening):
+    close_day = '2026-08-31'
+    with client(tmp_path) as api:
+        configure(api)
+        clock.instant = clock.instant.replace(day=31)
+        if opening == 'missing':
+            ok(api.post('/api/v2/financial-accounts', json={
+                'id': 'reserve', 'code': 'reserve', 'name': 'Fixture reserve', 'type': 'asset',
+                'segment': 'living', 'balanceSource': 'monthly_snapshot',
+                'allowedCommodityCodes': ['CNY'], 'ownerPartyId': 'owner',
+            }), 201)
+        for day, amount, confirmed in [
+            *([('2026-08-29', '20', True)] if opening == 'pending' else []),
+            (close_day if opening == 'same-day' else '2026-08-30',
+             '0' if opening == 'zero' else '15.75', opening != 'pending'),
+        ]:
+            ok(api.post('/api/v2/balance-records', json={
+                'id': f'earlier-{day}', 'subjectId': 'wallet', 'observedDate': day, 'currency': 'CNY',
+                'amount': amount, 'source': 'Fixture statement', 'confirmed': confirmed,
+            }), 201)
+        ok(api.post('/api/v2/monthly-observations', json={
+            'id': 'earlier-loan', 'subjectId': 'loan', 'month': '2026-07', 'kind': 'balance',
+            'currency': 'CNY', 'amount': '450', 'source': 'Fixture statement', 'confirmed': True,
+        }), 201)
+        if opening == 'linked':
+            ok(api.post('/api/v2/non-financial-assets', json={
+                'id': 'property', 'name': 'Fixture property', 'assetType': 'property', 'currency': 'CNY',
+                'purchasedDate': close_day, 'purchaseCost': '400', 'ownerPartyId': 'owner', 'linkedAccountId': 'wallet',
+            }), 201)
+        if opening == 'missing':
+            save_balance(api, close_day, 'reserve', '12')
+        complete(api, close_day, '0' if opening == 'zero' else '70')
+        for basis in ('period', 'record'):
+            result = get_review(api, basis, close_day, close_day, 'overview-comparison')
+            mixed = result['earlierToPublished']
+            assert mixed['liabilities']['delta'] == '50'
+            if opening == 'zero':
+                assert mixed['balance']['delta'] == mixed['balance']['opening']['knownSubtotal'] == '0'
+            else:
+                assert 'balance' not in mixed
+            if opening == 'missing':
+                retained = result['retainedLiving']['balance']['closing']
+                assert retained['knownSubtotal'] == '15.75' and not retained['complete']
+            assert result['movement']['balance']['delta'] is None
+            assert result['movement']['liabilities']['statistics']['count'] == 0
+
+
 def test_investment_entry_comparison_and_vault_isolation(tmp_path, clock):
     day = '2026-08-30'
     with client(tmp_path) as api:

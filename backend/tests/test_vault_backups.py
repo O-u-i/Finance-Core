@@ -140,6 +140,7 @@ def test_schema_three_living_history_is_readable_after_restore_to_current_schema
             overview = report('overview-comparison', basis, '2026-08-11', '2026-08-31')
             review = report('living-review', basis, '2026-08-11', '2026-08-31')
             assert overview['earlierLiving'] == review['earlierLiving']
+            assert overview.get('retainedLiving') is None
             earlier = review['earlierLiving']
             assert earlier['balance']['opening']['knownSubtotal'] == '12.25'
             assert earlier['balance']['closing']['knownSubtotal'] == living['balance']['knownSubtotal']
@@ -189,6 +190,32 @@ def test_schema_three_living_history_is_readable_after_restore_to_current_schema
         assert after['earlierLiving'] is None
         assert after['living']['balance']['knownSubtotal'] == '70'
         assert after['movement']['balance']['delta'] is None
+        assert after['retainedLiving']['balance']['closing']['knownSubtotal'] == '15.75'
+        assert after['retainedLiving']['balance']['closing']['lastDate'] == '2026-08-31'
+        assert after['retainedLiving']['liabilities']['closing']['knownSubtotal'] == '9'
+        assert after['retainedLiving']['liabilities']['closing']['lastDate'] == '2026-08'
+        assert report('living-review', 'record', '2026-09-03', '2026-09-03')['earlierLiving'] is None
+        for comparison in (
+            after,
+            report('overview-comparison', 'period', '2026-09-01', '2026-09-30'),
+            report('overview-comparison', 'period', '2026-09-02', '2026-09-30'),
+        ):
+            assert comparison['retainedLiving']['balance']['closing']['knownSubtotal'] == '15.75'
+            balance = comparison['earlierToPublished']['balance']
+            assert balance['opening']['knownSubtotal'] == '15.75'
+            assert balance['opening']['lastDate'] == '2026-08-31'
+            assert balance['endDate'] == '2026-09-03'
+            assert balance['closing'] == '70'
+            assert balance['delta'] == '54.25'
+            debt = comparison['earlierToPublished']['liabilities']
+            assert debt['opening']['lastDate'] == '2026-08'
+            assert debt['delta'] == '491'
+            chart = comparison['chartHistory']
+            index = max(i for i, day in enumerate(chart['dates']) if day == '2026-08-31')
+            series = {row['id']: row for row in chart['series']}
+            assert series['earlier:living-balance:total']['points'][index] == '15.75'
+            assert series['living-balance:total']['points'][index] is None
+            assert comparison['movement']['balance']['delta'] is None
         for comparison in (after, report('overview-comparison', 'period', '2026-08-01', '2026-09-03')):
             chart = comparison['chartHistory']
             series = {row['id']: row for row in chart['series']}
@@ -199,16 +226,34 @@ def test_schema_three_living_history_is_readable_after_restore_to_current_schema
             assert series['earlier:living:wallet']['points'][-1] is None
             assert series['living:wallet']['points'][-1] == '70'
             assert comparison['movement']['balance']['statistics']['count'] == 0
+        no_opening = report('overview-comparison', 'period', '2026-08-01', '2026-09-03')
+        assert 'balance' not in no_opening['earlierToPublished']
+        assert no_opening['earlierToPublished']['liabilities']['delta'] == '489'
+        assert no_opening['retainedLiving']['balance']['closing']['knownSubtotal'] == '15.75'
         assert ok(api.get(destination + '/balance-records')) == prior['/balance-records']
         earlier_period = report('overview-comparison', 'period', '2026-08-11', '2026-08-31')
         assert earlier_period['earlierLiving']['balance']['closing']['knownSubtotal'] == '15.75'
+        assert earlier_period.get('retainedLiving') is None
         later_period = report('overview-comparison', 'period', '2026-10-01', '2026-10-31')
         assert later_period['earlierLiving']['balance'] is None
         assert later_period['earlierLiving']['liabilities']['closing']['knownSubtotal'] == '2'
+        assert later_period['earlierToPublished'] is None
         chart = later_period['chartHistory']
-        assert chart['earlierCategories'] == ['living-liability']
+        assert chart['earlierCategories'] == ['living-balance', 'living-liability']
         values = {row['id']: row['points'][-1] for row in chart['series']}
         assert values['living-balance:total'] == '70' and values['earlier:living-liability:total'] == '2'
+        pending_record = report('overview-comparison', 'record', '2026-09-30', '2026-09-30')
+        assert pending_record['retainedLiving']['liabilities'] is None
+        assert pending_record['earlierToPublished']['liabilities']['delta'] == '491'
+        complete(api, '2026-09-04', '70')
+        after_two = report('overview-comparison', 'record', '2026-09-04', '2026-09-04')
+        assert after_two['retainedLiving'] == after['retainedLiving']
+        assert after_two['earlierToPublished'] is None
+        assert after_two['movement']['balance']['delta'] == '0'
+        assert after_two['movement']['balance']['statistics']['count'] == 1
+        preferred = report('overview-comparison', 'period', '2026-09-04', '2026-09-04')
+        assert preferred['earlierToPublished'] is None
+        assert preferred['movement']['balance']['delta'] == '0'
 
 
 def test_unmapped_future_ledger_schema_cannot_export_or_restore_an_old_format():
