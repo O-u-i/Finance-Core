@@ -200,6 +200,52 @@ def test_versions_restore_as_next_number_without_replacing_history(tmp_path, clo
         assert ok(api.get(history + '/6'))['plans'][0]['amount'] == '1300'
 
 
+def test_latest_plan_preview_reads_saved_version_independently_of_effective_history(tmp_path, clock):
+    with client(tmp_path) as api:
+        configure(api)
+        ok(api.post('/api/v2/commodities', json={'code': 'MYR', 'kind': 'currency', 'scale': 2,
+                                                'name': 'Fixture MYR'}), 201)
+        ok(api.post('/api/v2/cf-plans?expectedVersion=1', json=plan()), 201)
+        ok(api.put('/api/v2/cf-plans/rent?expectedVersion=2', json=plan('1250')))
+        clock.instant = clock.instant.replace(month=12, day=7)
+        item = {**plan('40'), 'id': 'supplies', 'name': 'Synthetic supplies', 'category': 'Essentials',
+                'startDate': '2026-12-01', 'dayOfMonth': 4}
+        ok(api.post('/api/v2/cf-plans?expectedVersion=3', json=item), 201)
+        single = {**item, 'id': 'one-time', 'commodityCode': 'MYR', 'startDate': '2026-12-03',
+                  'recurringMonthly': False, 'amount': '6'}
+        delayed = {**item, 'id': 'next-month', 'commodityCode': 'MYR', 'startDate': '2026-12-07',
+                   'dayOfMonth': 1, 'kind': 'income', 'amount': '8'}
+        ok(api.post('/api/v2/cf-plans/confirm', json={'expectedVersion': 4,
+            'add': [single, delayed],
+            'edit': [{**item, 'kind': 'income'}], 'remove': []}))
+        before = ok(api.get('/api/v2/vault-backup'))
+        effective = ok(api.get('/api/v2/reports/cf-plans?month=2026-12'))
+        assert [row['planId'] for row in effective['occurrences']] == ['rent']
+        latest = ok(api.get('/api/v2/reports/cf-plan-preview?from=2026-12-01&to=2026-12-31'))
+        assert latest['version'] == 5 and latest['effectiveDate'] == '2026-12-08'
+        assert latest['currencies'] == [
+            {'currency': 'CNY', 'inflow': '40', 'outflow': '1250', 'net': '-1210', 'count': 2},
+            {'currency': 'MYR', 'inflow': '0', 'outflow': '6', 'net': '-6', 'count': 1},
+        ]
+        assert latest['categories'][0] == {'category': 'Essentials', 'currency': 'CNY',
+                                           'inflow': '40', 'outflow': '0', 'net': '40', 'count': 1}
+        assert [(row['planId'], row['dueDate'], row['kind']) for row in latest['occurrences']] == [
+            ('one-time', '2026-12-03', 'expense'), ('supplies', '2026-12-04', 'income'), ('rent', '2026-12-20', 'expense')]
+        assert latest['nextDueDates']['next-month'] == '2027-01-01'
+        assert latest['plans'] == ok(api.get('/api/v2/cf-plan-versions/5'))['plans']
+        assert api.get('/api/v2/reports/cf-plan-preview?from=2026-12-08&to=2026-12-01').status_code == 422
+        assert ok(api.get('/api/v2/vault-backup'))['sha256'] == before['sha256']
+        january = '/api/v2/reports/cf-plan-preview?from=2027-01-01&to=2027-01-31'
+        assert ok(api.get(january))['currencies'][-1] == {
+            'currency': 'MYR', 'inflow': '8', 'outflow': '0', 'net': '8', 'count': 1}
+        ok(api.put('/api/v2/cf-plans/next-month?expectedVersion=5', json={**delayed, 'kind': 'expense'}))
+        corrected = ok(api.get(january))
+        assert corrected['version'] == 6
+        assert corrected['currencies'][-1] == {
+            'currency': 'MYR', 'inflow': '0', 'outflow': '8', 'net': '-8', 'count': 1}
+        assert ok(api.get('/api/v2/cf-plan-versions/5'))['plans'] == latest['plans']
+
+
 def test_confirm_cash_flow_plan_changes_appends_one_version_and_one_undo(tmp_path, clock):
     with client(tmp_path) as api:
         configure(api)

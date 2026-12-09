@@ -157,9 +157,14 @@ class PersonalFinanceSnapshot:
         return self._json_rows('investment_arrangements_v3')
 
 
-    def observations(self) -> list[dict]:
+    def observations(self, *, through_month: str | None = None) -> list[dict]:
+        query = 'SELECT payload_json,recorded_at FROM monthly_observations_v3'
+        parameters = ()
+        if through_month is not None:
+            query += ' WHERE month<=?'
+            parameters = (through_month,)
         return [{**json.loads(row['payload_json']), 'recordedAt': row['recorded_at']}
-                for row in rows(self.connection, 'monthly_observations_v3')]
+                for row in self.connection.execute(query + ' ORDER BY rowid', parameters)]
 
 
     def settings(self) -> dict | None:
@@ -244,10 +249,11 @@ class PersonalFinanceSnapshot:
                 raise ValueError('Distribution requires a registered equity account.')
 
 
-    def state(self, month: str) -> dict:
+    def state(self, month: str, *, include_dated_observations: bool = False) -> dict:
         end = month_end(month)
         state = {'settings': self.settings(), 'parties': self.parties(), 'accounts': self.accounts(),
-                 'assets': self.assets(), 'arrangements': self.arrangements(), 'observations': self.observations(),
+                 'assets': self.assets(), 'arrangements': self.arrangements(),
+                 'observations': self.observations(through_month=month),
                  'commodities': rows(self.connection, 'commodities_v2'), 'entries': rows(self.connection, 'journal_entries_v2'),
                  'postings': rows(self.connection, 'postings_v2'), 'lots': rows(self.connection, 'lots_v2'),
                  'movements': rows(self.connection, 'lot_movements_v2'), 'quotes': rows(self.connection, 'price_quotes_v2')}
@@ -264,7 +270,8 @@ class PersonalFinanceSnapshot:
         state['lots'] = [{key: value for key, value in lot.items() if key not in {'remaining_units','remaining_cost'}} for lot in state['lots'] if lot['id'] in lot_ids]
         state['quotes'] = [value for value in state['quotes'] if within(value['as_of'])]
         # v1 close/reconciliation inputs remain month-end facts, never dated readouts.
-        state['observations'] = [value for value in state['observations'] if value['month'] <= month and not value.get('observedDate')]
+        if not include_dated_observations:
+            state['observations'] = [value for value in state['observations'] if not value.get('observedDate')]
         state['arrangements'] = [value for value in state['arrangements'] if value['fromMonth'] <= month]
         state['interestConfirmations'] = [json.loads(row['request_json']) for row in rows(self.connection,'arrangement_drafts_v3') if row['id'] in ids and json.loads(row['request_json'])['operation'] == 'interest']
         state['unmappedLegacyLiving'] = self.legacy_living()['unmappedIds']

@@ -80,6 +80,8 @@ export function monthRange(month) {
   return { from: `${month}-01`, to: `${month}-${last}` };
 }
 
+export const planPreviewPath = range => `/reports/cf-plan-preview?${new URLSearchParams(range)}`;
+
 export function viewPaths(view, tab = '', now = new Date(), segment = '', asOfMonth = '') {
   const month = selectedMonth({ tab, month: asOfMonth }, now);
   if (view === 'legacyreview' || (view === 'monthlyreview' && !segment)) return { monthlyReview: `/reports/${segment ? 'monthly-activity-review' : 'monthly-review'}?month=${month}` };
@@ -106,6 +108,7 @@ export function viewPaths(view, tab = '', now = new Date(), segment = '', asOfMo
   }
   if (['planning', 'plans'].includes(view)) return { ...views[view][1], financialAccounts: '/financial-accounts',
     planReport: `/reports/monthly-plans?month=${recordedMonth}`, versionedPlanReport: `/reports/cf-plans?month=${recordedMonth}`,
+    ...(view === 'plans' ? { planPreview: planPreviewPath(monthRange(recordedMonth)) } : {}),
     planHistory: '/cf-plan-versions' };
   return views[view][1];
 }

@@ -3,7 +3,8 @@ import LivingUpgradeNotice from '../LivingUpgradeNotice.jsx';
 import Galaxy from '../Galaxy.jsx';
 import { earlierBalanceDates } from '../SnapshotHistory.jsx';
 import { Button, Empty, Field, Help, MonthPicker, Select, Table } from '../components.jsx';
-import { monthRange, shanghaiDate } from '../navigation.js';
+import { monthRange, planPreviewPath, shanghaiDate } from '../navigation.js';
+import { dueSchedule } from '../planSchedule.js';
 import { useLedgerRead } from '../state.jsx';
 import { PersonalOverview } from './PersonalFinance.jsx';
 import OverviewBarChart, { overviewAmount } from './OverviewBarChart.jsx';
@@ -48,8 +49,11 @@ function Summary({ label, tone, rows }) {
         {row.partial && <span className="overview-partial" title={row.partialReason}
           aria-label={row.partialReason ? `Partial. ${row.partialReason}` : undefined}>Partial</span>}</div>
       {row.earlierDates && <small>Earlier observations · {row.earlierDates}</small>}
-      {row.hasChange && <small title={row.changeFormula}><span className="overview-delta-value">Δ&nbsp;<strong>{overviewAmount(row.change, true)}</strong></span>{' '}
-        <span className="overview-delta-basis">{row.comparisonLabel || (tone === 'living' ? 'vs prior records' : 'last cash entry')}</span>
+      {row.detail && <small>{row.detail}</small>}
+      {row.hasChange && <small className="overview-delta" title={row.changeFormula}><span className="overview-delta-value">Δ&nbsp;<strong>{overviewAmount(row.change, true)}</strong></span>{' '}
+        <span className="overview-delta-basis">{(row.comparisonLabel || (tone === 'living' ? 'vs prior records' : 'last cash entry'))
+          .split(/(\b\d{4}-\d{2}(?:-\d{2})?\b)/).map((part, index) =>
+            index % 2 ? <time key={index} dateTime={part}>{part}</time> : part)}</span>
         {row.comparisonSource && <span className="overview-delta-source">{row.comparisonSource}</span>}</small>}
       {row.retained?.knownSubtotal != null && <small className="overview-retained">
         <span>Earlier observations{!row.retained.complete && ' · Partial'}</span>
@@ -85,19 +89,22 @@ function AccountShares({ item }) {
       options={options} disabled={!totals.length}/>}/>;
 }
 
-function CurrencyCharts({ item }) {
+function CurrencyCharts({ item, preview, forecast }) {
   const [statistic, setStatistic] = useState(item.movement ? 'sampleVariance' : 'mean');
-  const { currency, plans, formulas = {} } = item;
+  const { currency, formulas = {} } = item;
+  const plans = preview === undefined ? item.plans : forecast || {};
+  const inflow = preview ? `Scheduled inflow in v${preview.version}` : preview === null ? null : formulas.planInflow;
+  const outflow = preview ? `Scheduled outflow in v${preview.version}` : preview === null ? null : formulas.planOutflow;
   const statisticName = { mean: 'Mean', sum: 'Sum', sampleVariance: 'Variance' }[statistic];
   return <section className="overview-currency-charts" aria-label={`Charts in ${currency}`}>
     <h2 className="overview-currency-heading">{currency}</h2><div className="overview-chart-grid">
       <OverviewLineChart history={item.chartHistory || item.history} unit={currency} published={!!item.movement}/>
       <AccountShares item={item}/>
       <OverviewBarChart title="Cash-flow plan" unit={currency} tone="living" rows={[
-        { label: 'Inflow', amount: plans.inflow, formula: formulas.planInflow, detail: plans.covered === false ? 'Plan history incomplete' : plans.count == null ? null : `${plans.count} scheduled occurrences` },
-        { label: 'Outflow', amount: plans.outflow, formula: formulas.planOutflow, detail: 'Scheduled outflow' },
-        { label: 'Net', amount: plans.net, formula: formulas.plannedNet, detail: 'Inflow − outflow' },
-      ]} help={`(${formulas.planInflow || '∅'}) − (${formulas.planOutflow || '∅'})`}/>
+        { label: 'Inflow', amount: plans.inflow, formula: inflow, detail: plans.covered === false ? 'Plan history incomplete' : plans.count == null ? null : `${plans.count} scheduled occurrences` },
+        { label: 'Outflow', amount: plans.outflow, formula: outflow, detail: 'Scheduled outflow' },
+        { label: 'Net', amount: plans.net, formula: preview === undefined ? formulas.plannedNet : 'Inflow − outflow', detail: 'Inflow − outflow' },
+      ]} help={`(${inflow || '∅'}) − (${outflow || '∅'})`}/>
       <OverviewBarChart title={item.movement ? 'Balance changes' : 'Recorded amounts (legacy)'} unit={statistic === 'sampleVariance' ? `${currency}²` : currency} variant="dot"
         rows={statsOf(item).map(row => ({ label: row.name, amount: row[statistic], tone: row.tone,
           formula: formulaFor(item, row.key, statisticName), detail: row.count == null ? 'No available statistics' : `${row.count} samples · ${statisticName.toLowerCase()}` }))}
@@ -108,17 +115,23 @@ function CurrencyCharts({ item }) {
   </section>;
 }
 
-export function OverviewResults({ report, selectedCurrency = 'all', currencyCodes = report.currencies.map(item => item.currency) }) {
+export function OverviewResults({ report, planPreview, selectedCurrency = 'all', currencyCodes = report.currencies.map(item => item.currency) }) {
   const [paused, setPaused] = useState(false);
   if (!currencyCodes.length) return <Empty>No recorded balances, plans or posted entries for this selection.</Empty>;
   const byCurrency = new Map(report.currencies.map(item => [item.currency, item]));
+  const forecasts = new Map(planPreview?.currencies.map(item => [item.currency, item]));
   const selected = (currencyCodes.includes(selectedCurrency) ? [selectedCurrency] : currencyCodes).map(currency => byCurrency.get(currency) ||
     { currency, living: { assets: {}, liabilities: {} }, plans: {}, investment: {}, movement: report.basis ? {} : null });
   const metrics = [
     ['Living balance', 'living', 'livingBalance', item => ({ ...balanceOf(item.living), amount: balanceOf(item.living).knownSubtotal, change: balanceOf(item.living).lastChange, hasChange: true })],
     ['Living assets', 'living', 'livingAssets', item => ({ ...item.living.totalAssets, amount: item.living.totalAssets?.knownSubtotal })],
     ['Living liabilities', 'living', 'livingLiabilities', item => ({ ...item.living.liabilities, amount: item.living.liabilities.knownSubtotal, change: item.living.liabilities.lastChange, hasChange: true })],
-    ['Planned net', 'living', 'plannedNet', item => ({ amount: item.plans.net, comparisonLabel: item.plans.covered === false ? 'Plan history incomplete' : '' })],
+    ['Planned net', 'living', 'plannedNet', item => {
+      if (planPreview === undefined) return { amount: item.plans.net, detail: item.plans.covered === false ? 'Plan history incomplete' : '' };
+      return { amount: forecasts.get(item.currency)?.net,
+        detail: planPreview ? `CF plan v${planPreview.version} · Forecast` : 'Latest forecast unavailable',
+        formula: 'Scheduled CF inflow − scheduled CF outflow' };
+    }],
     ['Investment cash', 'investment', 'investmentCash', item => ({ amount: item.investment.cashBalance, change: item.investment.lastCashChange, hasChange: true })],
   ];
   return <>
@@ -162,7 +175,7 @@ export function OverviewResults({ report, selectedCurrency = 'all', currencyCode
         return { ...data, hasChange: showChange, currency: item.currency, partial: data.complete === false && data.amount != null,
           retained: isAssets ? null : item.retainedLiving?.[name]?.closing,
           partialReason: missingValuationLabel(data),
-          formula: item.formulas?.[key],
+          formula: data.formula || item.formulas?.[key],
           ...(mixed ? {
             change: mixed.delta,
             changeFormula: `Published ${overviewAmount(mixed.closing)} − earlier ${overviewAmount(mixed.opening.knownSubtotal)}`,
@@ -175,7 +188,15 @@ export function OverviewResults({ report, selectedCurrency = 'all', currencyCode
       })}/>) }
       </dl>
     </div>
-    {selected.map(item => <CurrencyCharts key={item.currency} item={item}/>)}
+    {planPreview && <details className="overview-readouts">
+      <summary>CF plan v{planPreview.version} · Latest confirmed forecast</summary>
+      <p>{planPreview.startDate} → {planPreview.endDate} · Version effective {planPreview.effectiveDate}</p>
+      <Table caption={`CF plan v${planPreview.version}`} rowKey="id"
+        rows={planPreview.plans.filter(plan => selected.some(item => item.currency === plan.commodityCode))}
+        columns={[[ 'name', 'Name' ], ['category', 'Category'], ['kind', 'Cash flow', plan => plan.kind === 'income' ? 'CF inflow' : 'CF outflow'],
+          ['amount', 'Planned amount'], ['commodityCode', 'Currency'], ['startDate', 'Start date'], ['dayOfMonth', 'Due schedule', dueSchedule]]}/>
+    </details>}
+    {selected.map(item => <CurrencyCharts key={item.currency} item={item} preview={planPreview} forecast={forecasts.get(item.currency)}/>)}
     <section className="overview-section"><h2>Largest records</h2><div className="overview-largest">
       {['living', 'investment'].map(tone => <div key={tone} data-tone={tone}>
         <h3>{tone === 'living' ? 'Living' : 'Investment'}</h3>{selected.map(item => {
@@ -209,7 +230,7 @@ export function OverviewResults({ report, selectedCurrency = 'all', currencyCode
           <div><dt>Investment cash · {item.currency}</dt><dd>{item.movement ? 'As of' : 'Dated'} {value(item.investment.lastCashDate)}
             <small>Latest cash entry posted {recordedTime(item.investment.lastCashRecordedAt)}
               {item.investment.previousCashRecordedAt && ` · previous entry posted ${recordedTime(item.investment.previousCashRecordedAt)}`}</small></dd></div>
-          {item.movement && <div><dt>Plan coverage · {item.currency}</dt><dd>{report.planStartDate} → {report.planEndDate}<small>
+          {item.movement && <div><dt>Effective plan coverage · {item.currency}</dt><dd>{report.planStartDate} → {report.planEndDate}<small>
             {item.plans.versions.map(version => `v${version}`).join(', ') || 'No effective versions'}{item.plans.covered ? '' : ' · coverage gap'}
           </small></dd></div>}
         </dl>
@@ -244,9 +265,10 @@ export default function FinanceOverview({ fc }) {
     `/reports/overview?${new URLSearchParams(range)}`) : null, fc.data);
   const record = useLedgerRead(fc, canRead && completeRecords ?
     `/reports/overview-comparison?${new URLSearchParams({ from: today, to: today, basis: 'record' })}` : null, fc.data);
+  const plan = useLedgerRead(fc, canRead && completeRecords ? planPreviewPath(recordMode ? monthRange(initialMonth) : range) : null, fc.data);
   const read = recordMode ? record : period;
-  const loading = period.loading || record.loading;
-  const currencyCodes = [...new Set([period, record].flatMap(result => result.data?.currencies.map(item => item.currency) || []))].sort();
+  const loading = period.loading || record.loading || plan.loading;
+  const currencyCodes = [...new Set([period, record, plan].flatMap(result => result.data?.currencies.map(item => item.currency) || []))].sort();
   const selectedCurrency = currencyCodes.includes(currency) ? currency : currencyCodes.length ? 'all' : '';
   const dateDisabled = recordMode || !canRead;
   const submit = event => {
@@ -284,7 +306,10 @@ export default function FinanceOverview({ fc }) {
       {!completeRecords && <LivingUpgradeNotice fc={fc} feature="complete balance comparisons in the Period and Record views"/>}
       {error && <p role="alert">{error}</p>}
       {read.error && <p role="alert">{read.error} <Button type="button" onClick={read.reload}>Retry</Button></p>}
-      {!loading && read.data ? <OverviewResults key={fc.workspace?.id} report={read.data} selectedCurrency={selectedCurrency} currencyCodes={currencyCodes}/> :
+      {plan.error && <p role="alert">Latest CF plan forecast unavailable. {plan.error} <Button type="button" onClick={plan.reload}>Retry forecast</Button></p>}
+      {!loading && read.data ? <OverviewResults key={fc.workspace?.id} report={read.data}
+        planPreview={completeRecords ? plan.data ?? null : undefined}
+        selectedCurrency={selectedCurrency} currencyCodes={currencyCodes}/> :
         !read.error && <p role="status">Loading overview…</p>}
       <details className="overview-readouts"><summary>Month-end reconciliation</summary>
         <MonthPicker fc={fc} label="Reconciliation month"/><PersonalOverview fc={fc}/>

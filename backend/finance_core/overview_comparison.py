@@ -157,13 +157,13 @@ def earlier_to_published(start, basis, state, records, balances):
     return results
 
 
-def overview_comparison(start: date, end: date, basis: str, state: dict, records: list, versions: list, observations: list) -> dict:
+def overview_comparison(start: date, end: date, basis: str, state: dict, records: list, versions: list) -> dict:
     owner = (state.get('settings') or {}).get('reportingPartyId')
     scope = scope_accounts(state['accounts'], state['assets'], owner, end)
-    earlier = earlier_living(start, end, basis, state, observations)
+    earlier_balances = [row for row in ordered_balances(state['observations']) if row['observedDate'] <= end.isoformat()]
+    earlier = earlier_living(start, end, basis, state, earlier_balances)
     review = living_review(start, end, basis, records, scope, {}, {}, versions, [], earlier=earlier)
     living = {item['currency']: item for item in review['currencies']}
-    earlier_balances = [row for row in ordered_balances(observations) if row['observedDate'] <= end.isoformat()]
     ledger, issues = ledger_at(state, end)
     accounts = {item['id']: item for item in state['accounts']}
     blocked = any(issue['code'] in {'INVALID_POSTED_DATE', 'UNREGISTERED_ACCOUNT', 'POSTING_SOURCE_CONFLICT'} for issue in issues) or any(
@@ -245,9 +245,13 @@ def overview_comparison(start: date, end: date, basis: str, state: dict, records
         published_history(history, chart_records, currency)
         earlier_start = plot_start
         if basis == 'period':
-            openings = [pair['opening']['lastDate'] for source in (retained_living, mixed)
-                        for pair in (source or {}).values() if pair['opening']['lastDate']]
-            earlier_start = min([plot_start, *(date.fromisoformat(boundary_date(day)) for day in openings)])
+            # A subtotal can use several dates. Keep the earliest contributing
+            # observation selectable, including carried readings before the window.
+            boundaries = [pair[edge] for pair in available_earlier.values() for edge in ('opening', 'closing')]
+            boundaries.extend(pair['opening'] for pair in (mixed or {}).values())
+            for point in boundaries:
+                if point['earliestDate']:
+                    earlier_start = min(earlier_start, date.fromisoformat(boundary_date(point['earliestDate'])))
         chart_history = compatible_chart_history(earlier_start, plot_end, currency, earlier_readout,
                                                  earlier_balances, state, ledger, blocked, chart_records, cash_records)
         plan_items = [item for item in occurrences if item['currency'] == currency]

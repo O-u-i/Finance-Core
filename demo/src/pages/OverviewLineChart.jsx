@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Help } from '../components.jsx';
 import { axisLabel, chartNumber, overviewAmount } from './OverviewBarChart.jsx';
 
@@ -72,6 +72,14 @@ export default function OverviewLineChart({ history, unit, published = false }) 
   const selected = active.map(identifier => byId.get(identifier)).filter(Boolean);
   const index = Math.min(cursor ?? dates.length - 1, dates.length - 1);
   const recordLabels = history?.recordLabels;
+  const dateOptions = useMemo(() => (history?.dates || []).map((day, position) => (
+    <option key={position} value={position}>
+      {day}{recordLabels?.[position] && recordLabels[position] !== 'Day end' ? ` · ${recordLabels[position]}` : ''}
+    </option>
+  )), [history?.dates, recordLabels]);
+  const earlierGaps = new Set(totals.filter(item => earlier.has(item.id) && item.points[index] == null).map(item => item.category));
+  const knownEarlier = available.filter(item => item.kind === 'account' && earlier.has(item.id) &&
+    earlierGaps.has(item.category) && item.points[index] != null && !active.includes(item.id));
   const geometry = lineGeometry(dates, selected, width, !!recordLabels);
   const toggle = identifier => setChosen(active.includes(identifier) ? active.filter(item => item !== identifier) :
     selected.length < 5 ? [...selected.map(item => item.id), identifier] : active);
@@ -103,7 +111,14 @@ export default function OverviewLineChart({ history, unit, published = false }) 
     published ? 'Published Living records · posted Investment cash' : 'Earlier Living observations · posted Investment cash';
   return <figure className="overview-chart overview-history-chart">
     <figcaption><h2>Account history</h2><Help label="Account history formulas">{selected.map(item => `${item.name} = ${item.formula}`).join(' · ') || 'Select an account'}</Help></figcaption>
-    <div className="overview-chart-tools"><span>{unit}</span><details className="overview-account-picker">
+    <div className="overview-chart-tools">
+      <label className="overview-history-date-control">History date
+        <select className="overview-history-picker" aria-label={`History date in ${unit}`} value={index} disabled={!dates.length}
+          onChange={event => setCursor(Number(event.target.value))}>
+          {dateOptions.length ? dateOptions : <option value={-1}>No dates</option>}
+        </select>
+      </label>
+      <details className="overview-account-picker">
       <summary>Accounts <span>{selected.length}</span></summary>
       <div className="overview-account-options"><p>Choose up to 5 lines</p>
         <div className="overview-account-actions"><button type="button" onClick={() => setChosen(totals.map(item => item.id))}>Totals</button>
@@ -142,10 +157,18 @@ export default function OverviewLineChart({ history, unit, published = false }) 
     </div>
     <div className="overview-history-date">{dates[index] ? <time dateTime={dates[index]}>{dates[index]}</time> : 'No dates'}
       <span title={source}>{recordLabels?.[index] || source}</span></div>
-    <div className="overview-history-legend" data-mixed={mixed || undefined} aria-live="polite">{selected.map(item => <div key={item.id} data-tone={item.segment} title={`${item.name} = ${item.formula}`}>
-      <span><svg width="24" height="10" aria-hidden="true"><line x1="0" x2="24" y1="5" y2="5" stroke={color(item)} strokeWidth="2.5" strokeDasharray={dash(item)}/></svg>
-        <span>{item.name}{sourceLabel(item) && <small>{sourceLabel(item)}</small>}</span></span>
-      <strong>{overviewAmount(item.points[index])}</strong>
-    </div>)}</div>
+    <div className="overview-history-legend" data-mixed={mixed || undefined} aria-live="polite">
+      {[...knownEarlier, ...selected].map(item => {
+        const plotted = active.includes(item.id);
+        const source = plotted ? sourceLabel(item) : 'Earlier observations · Partial coverage';
+        return <div key={item.id} data-tone={item.segment} title={`${item.name} = ${item.formula}`}>
+          <span>{plotted && <svg width="24" height="10" aria-hidden="true">
+            <line x1="0" x2="24" y1="5" y2="5" stroke={color(item)} strokeWidth="2.5" strokeDasharray={dash(item)}/>
+          </svg>}
+          <span>{item.name}{source && <small>{source}</small>}</span></span>
+          <strong>{overviewAmount(item.points[index])}</strong>
+        </div>;
+      })}
+    </div>
   </figure>;
 }

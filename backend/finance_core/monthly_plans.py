@@ -8,28 +8,55 @@ from finance_core.ledger import decimal_add, decimal_sub, decimal_sum
 from finance_core.models_v2 import MonthlyPlanV2, canonical_decimal
 
 
+def due_in_month(plan: MonthlyPlanV2, month: date) -> date | None:
+    start = date.fromisoformat(plan.start_date)
+    elapsed = (month.year - start.year) * 12 + month.month - start.month
+    if not plan.recurring_monthly:
+        return start if elapsed == 0 else None
+    if elapsed < 0 or elapsed % plan.repeat_every_months:
+        return None
+    due = month.replace(day=min(plan.day_of_month, monthrange(month.year, month.month)[1]))
+    return due if due >= start else None
+
+
+def next_plan_due(plan: MonthlyPlanV2, after: date) -> date | None:
+    first = max(after, date.fromisoformat(plan.start_date))
+    ordinal = first.year * 12 + first.month - 1
+    last = min(date.max.year * 12 + 11, ordinal + plan.repeat_every_months)
+    for value in range(ordinal, last + 1):
+        due = due_in_month(plan, date(value // 12, value % 12 + 1, 1))
+        if due and due > after:
+            return due
+    return None
+
+
+def scheduled_occurrences(plans: list[MonthlyPlanV2], start: date, end: date) -> list[dict]:
+    occurrences = []
+    for month in months_between(start, end):
+        first = date.fromisoformat(month + '-01')
+        for plan in plans:
+            due = due_in_month(plan, first)
+            if due and start <= due <= end:
+                occurrences.append({'planId': plan.id, 'dueDate': due.isoformat(), 'amount': plan.amount,
+                                    'currency': plan.commodity_code, 'category': plan.category, 'kind': plan.kind})
+    return occurrences
+
+
 def monthly_plan_report(plans: list[MonthlyPlanV2], month: str) -> dict:
     first = date.fromisoformat(month + '-01')
-    occurrences = []
-    for plan in plans:
-        start = date.fromisoformat(plan.start_date)
-        elapsed = (first.year - start.year) * 12 + first.month - start.month
-        if plan.recurring_monthly and (elapsed < 0 or elapsed % plan.repeat_every_months):
-            continue
-        due = first.replace(day=min(plan.day_of_month, monthrange(first.year, first.month)[1])) if plan.recurring_monthly else start
-        if due < start or due.isoformat()[:7] != month:
-            continue
-        occurrences.append({'planId': plan.id, 'dueDate': due.isoformat(), 'amount': plan.amount,
-                            'currency': plan.commodity_code, 'category': plan.category, 'kind': plan.kind})
-    return occurrence_report(month, occurrences)
+    last = first.replace(day=monthrange(first.year, first.month)[1])
+    return occurrence_report(month, scheduled_occurrences(plans, first, last))
 
 
-def occurrence_report(month: str, occurrences: list[dict]) -> dict:
-    categories = defaultdict(lambda: {'inflow': Decimal(0), 'outflow': Decimal(0), 'count': 0})
-    currencies = defaultdict(lambda: {'inflow': Decimal(0), 'outflow': Decimal(0), 'count': 0})
+def occurrence_totals(occurrences: list[dict], *, currencies=()) -> dict:
+    def empty():
+        return {'inflow': Decimal(0), 'outflow': Decimal(0), 'count': 0}
+
+    categories = defaultdict(empty)
+    by_currency = defaultdict(empty, {code: empty() for code in currencies})
     for item in occurrences:
         direction = 'inflow' if item['kind'] == 'income' else 'outflow'
-        for group in (categories[(item['category'], item['currency'])], currencies[item['currency']]):
+        for group in (categories[(item['category'], item['currency'])], by_currency[item['currency']]):
             group[direction] = decimal_add(group[direction], Decimal(item['amount']))
             group['count'] += 1
 
@@ -37,11 +64,14 @@ def occurrence_report(month: str, occurrences: list[dict]) -> dict:
         return {key: canonical_decimal(values[key]) for key in ('inflow', 'outflow')} | {
             'net': canonical_decimal(decimal_sub(values['inflow'], values['outflow'])), 'count': values['count']}
 
-    return {'month': month, 'basis': 'planned-only', 'shortMonthRule': 'last-valid-day',
-            'occurrences': sorted(occurrences, key=lambda row: (row['dueDate'], row['planId'])),
+    return {'occurrences': sorted(occurrences, key=lambda row: (row['dueDate'], row['planId'])),
             'categories': [{'category': category, 'currency': currency, **totals(values)}
                            for (category, currency), values in sorted(categories.items())],
-            'currencies': [{'currency': currency, **totals(values)} for currency, values in sorted(currencies.items())]}
+            'currencies': [{'currency': currency, **totals(values)} for currency, values in sorted(by_currency.items())]}
+
+
+def occurrence_report(month: str, occurrences: list[dict]) -> dict:
+    return {'month': month, 'basis': 'planned-only', 'shortMonthRule': 'last-valid-day', **occurrence_totals(occurrences)}
 
 
 def months_between(start: date, end: date):
@@ -70,10 +100,7 @@ def versioned_plan_window(history: list, start: date, end: date) -> tuple[bool, 
             continue
         used.append(version)
         names = {item.id: item.name for item in plans}
-        for month in months_between(first, last):
-            for item in monthly_plan_report(plans, month)['occurrences']:
-                if first.isoformat() <= item['dueDate'] <= last.isoformat():
-                    occurrences.append({**item, 'name': names[item['planId']]})
+        occurrences.extend({**item, 'name': names[item['planId']]} for item in scheduled_occurrences(plans, first, last))
     return covered, used, occurrences
 
 

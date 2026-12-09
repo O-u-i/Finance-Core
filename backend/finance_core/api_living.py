@@ -3,12 +3,16 @@ from datetime import date
 import json
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from pydantic import Field
 
 from finance_core import plan_history
 from finance_core.api_personal import DataResponse, service
 from finance_core.api_v2 import repo, translate
 from finance_core.api_v3 import require_admin, workspace_context
-from finance_core.contracts_v3 import SESSION_SECURITY, STANDARD_ERROR_RESPONSES, MonthlyPlanReport
+from finance_core.contracts_v3 import (
+    SESSION_SECURITY, STANDARD_ERROR_RESPONSES, ContractModel, MonthlyPlanReport, PlannedCashTotal,
+    PlannedCategoryTotal, PlannedOccurrence,
+)
 from finance_core.living_repository import LivingRepository
 from finance_core.models_living import (
     Basis, CashReview, CashReviewUpdate, CashWindow, InvestmentReview, LivingBatch, LivingBatchPublish,
@@ -19,7 +23,9 @@ from finance_core.models_living import (
 from finance_core.models_personal import Month, ObservedDate
 from finance_core.models_v2 import MonthlyPlanV2
 from finance_core.overview_comparison import overview_comparison
-from finance_core.monthly_plans import occurrence_report, versioned_plan_window
+from finance_core.monthly_plans import (
+    next_plan_due, occurrence_report, occurrence_totals, scheduled_occurrences, versioned_plan_window,
+)
 from finance_core.personal_finance import investment_summary, month_end
 from finance_core.personal_finance_snapshot import RevisionConflict, dump
 from finance_core.schema_migration import schema_version
@@ -62,6 +68,30 @@ def plan_version(living, version):
 class VersionedPlanReport(MonthlyPlanReport):
     covered: bool
     versions: list[int]
+
+
+class LatestPlanPreview(ContractModel):
+    version: int
+    effective_date: ObservedDate = Field(alias='effectiveDate')
+    start_date: ObservedDate = Field(alias='startDate')
+    end_date: ObservedDate = Field(alias='endDate')
+    plans: list[MonthlyPlanV2]
+    next_due_dates: dict[str, ObservedDate] = Field(alias='nextDueDates')
+    occurrences: list[PlannedOccurrence]
+    currencies: list[PlannedCashTotal]
+    categories: list[PlannedCategoryTotal]
+
+
+def latest_plan_preview(living, start: date, end: date):
+    if start > end:
+        raise ValueError('Start date must not be after end date.')
+    latest = plan_history.latest_saved_version(living.connection) or plan_history.baseline(living.connection)
+    plans = [MonthlyPlanV2.model_validate(item) for item in json.loads(latest['plans_json'])]
+    totals = occurrence_totals(scheduled_occurrences(plans, start, end),
+                              currencies={plan.commodity_code for plan in plans})
+    return {**totals, 'version': latest['version'], 'effectiveDate': latest['effective_date'],
+            'startDate': start.isoformat(), 'endDate': end.isoformat(), 'plans': plans,
+            'nextDueDates': {plan.id: due.isoformat() for plan in plans if (due := next_plan_due(plan, end))}}
 
 
 def create_living_router() -> APIRouter:
@@ -125,6 +155,12 @@ def create_living_router() -> APIRouter:
                     'covered': covered, 'versions': used}
         return operation(request, report)
 
+    # The workbench previews the latest confirmed version for a chosen window.
+    @router.get('/reports/cf-plan-preview', response_model=DataResponse[LatestPlanPreview], include_in_schema=False)
+    def preview_cash_flow(request: Request, start: ObservedDate = Query(..., alias='from'),
+                          end: ObservedDate = Query(..., alias='to')):
+        return operation(request, lambda living: latest_plan_preview(living, date.fromisoformat(start), date.fromisoformat(end)))
+
     @router.get('/living-records', response_model=DataResponse[list[LivingRecordSummary]], openapi_extra=extra)
     def living_records(request: Request):
         return operation(request, lambda living: living.record_summaries())
@@ -180,8 +216,8 @@ def create_living_router() -> APIRouter:
     def compare_overview(request: Request, start: ObservedDate = Query(..., alias='from'),
                          end: ObservedDate = Query(..., alias='to'), basis: Basis = 'period'):
         return operation(request, lambda living: overview_comparison(date.fromisoformat(start), date.fromisoformat(end),
-                         basis, living.personal.snapshot.state(end[:7]), living.report_records(), living.plan_versions(),
-                         living.personal.snapshot.observations()))
+                         basis, living.personal.snapshot.state(end[:7], include_dated_observations=True),
+                         living.report_records(through=end), living.plan_versions()))
 
     @router.get('/reports/investment-monthly-summary', response_model=DataResponse[InvestmentReview], openapi_extra=extra)
     def investment_review(request: Request, month: Month = Query(...)):

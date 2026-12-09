@@ -7,7 +7,7 @@ from uuid import uuid4
 
 from finance_core import plan_history
 from finance_core.database import transaction
-from finance_core.earlier_living import earlier_living
+from finance_core.earlier_living import earlier_living, ordered_balances
 from finance_core.living_review import (
     DEFAULT_THRESHOLDS, cash_mismatches, cash_scope, check_transactions, living_review, scope_accounts,
 )
@@ -25,16 +25,21 @@ CASH = 'living_cash_reviews_v4'
 THRESHOLDS = 'living_thresholds_v4'
 
 
-def read_records(connection, *, history: bool = False) -> list[dict]:
-    result = [
+def read_records(connection, *, history: bool = False, through: str | None = None) -> list[dict]:
+    query = f'SELECT * FROM {RECORDS} r'
+    conditions, parameters = [], ()
+    if through is not None:
+        conditions.append('r.observed_date<=?')
+        parameters = (through,)
+    if not history:
+        conditions.append(f'r.id NOT IN (SELECT supersedes FROM {RECORDS} WHERE supersedes IS NOT NULL)')
+    if conditions:
+        query += ' WHERE ' + ' AND '.join(conditions)
+    return [
         {**json.loads(row['payload_json']), 'id': row['id'], 'observedDate': row['observed_date'],
          'revision': row['revision'], 'publishedAt': row['published_at'], 'supersedes': row['supersedes']}
-        for row in connection.execute(f'SELECT * FROM {RECORDS} ORDER BY observed_date,revision')
+        for row in connection.execute(query + ' ORDER BY r.observed_date,r.revision', parameters)
     ]
-    if history:
-        return result
-    replaced = {row['supersedes'] for row in result}
-    return [row for row in result if row['id'] not in replaced]
 
 
 def read_thresholds(connection) -> list[dict]:
@@ -390,12 +395,14 @@ class LivingRepository:
                  'commodities': rows(self.connection, 'commodities_v2')}
         owner = (state['settings'] or {}).get('reportingPartyId')
         scope = scope_accounts(state['accounts'], state['assets'], owner, end)
-        earlier = earlier_living(start, end, basis, state, self.personal.snapshot.observations())
+        observations = self.personal.snapshot.observations(through_month=end.isoformat()[:7])
+        earlier = earlier_living(start, end, basis, state, ordered_balances(observations))
         return living_review(start, end, basis, records, scope, reviews, invalid,
                              self.plan_versions(), self.thresholds(), earlier=earlier)
 
-    def report_records(self) -> list[dict]:
-        return [item for item in self.records() if item['ownerPartyId'] == self._owner()]
+    def report_records(self, *, through: str | None = None) -> list[dict]:
+        owner = self._owner()
+        return [item for item in read_records(self.connection, through=through) if item['ownerPartyId'] == owner]
 
 
 def validate_restored_state(snapshot) -> None:

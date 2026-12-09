@@ -12,7 +12,7 @@ from finance_core.ledger_backup import FULL_FORMAT_BY_SCHEMA
 from finance_core.ledger_repository import LedgerRepository
 from finance_core.registry import VaultManager
 from test_debt_repayments import ARRANGEMENTS, confirm, debt_foundation, draft as debt_draft
-from test_living_package import complete, configure, ok, plan
+from test_living_package import complete, configure, ok, plan, publish, save_balance
 from test_personal_finance import MONTH, draft, observe, seed_personal, totals
 from test_v2 import client, create_and_post
 
@@ -164,9 +164,9 @@ def test_schema_three_living_history_is_readable_after_restore_to_current_schema
                 assert plotted['living-liability:total']['points'][-3:] == ['11', '11', '9']
                 assert plotted['investment-cash:total']['points'][-2:] == ['100', '100']
             else:
-                assert chart['dates'] == ['2026-08-10', '2026-08-31']
-                assert plotted['living-balance:total']['points'] == ['12.25', '15.75']
-                assert plotted['living-liability:total']['points'] == ['11', '9']
+                assert chart['dates'] == ['2026-07-31', '2026-08-10', '2026-08-31']
+                assert plotted['living-balance:total']['points'] == [None, '12.25', '15.75']
+                assert plotted['living-liability:total']['points'] == ['11', '11', '9']
             assert plotted['living:wallet']['sharePercent'] == '100'
             assert all(row['segment'] != 'living' for row in overview['history']['series'])
             assert overview['movement']['balance']['statistics']['count'] == 0
@@ -254,6 +254,73 @@ def test_schema_three_living_history_is_readable_after_restore_to_current_schema
         preferred = report('overview-comparison', 'period', '2026-09-04', '2026-09-04')
         assert preferred['earlierToPublished'] is None
         assert preferred['movement']['balance']['delta'] == '0'
+
+
+def test_chart_keeps_every_observation_used_for_a_retained_opening(tmp_path, monkeypatch):
+    with client(tmp_path) as api:
+        destination = api.prefix
+        with monkeypatch.context() as scope:
+            scope.setattr(VaultManager, 'provision', provision_schema_three)
+            source = ok(api.post('/api/v3/workspaces', json={'displayName': 'Synthetic history source', 'kind': 'sandbox'}), 201)
+        api.prefix = '/api/v3/workspaces/' + source['id']
+        configure(api)
+        ok(api.post('/api/v2/commodities', json={'code': 'MYR', 'kind': 'currency', 'scale': 2,
+                                                'name': 'Fixture MYR'}), 201)
+        ok(api.post('/api/v2/financial-accounts', json={
+            'id': 'second-loan', 'code': 'second-loan', 'name': 'Fixture installment',
+            'type': 'liability', 'segment': 'living', 'balanceSource': 'monthly_snapshot',
+            'allowedCommodityCodes': ['CNY'], 'ownerPartyId': 'owner',
+        }), 201)
+        ok(api.post('/api/v2/financial-accounts', json={
+            'id': 'myr-wallet', 'code': 'myr-wallet', 'name': 'Fixture MYR wallet',
+            'type': 'asset', 'segment': 'living', 'balanceSource': 'monthly_snapshot',
+            'allowedCommodityCodes': ['MYR'], 'ownerPartyId': 'owner',
+        }), 201)
+        for account, day, currency, amount in [('loan', '2026-11-01', 'CNY', '24'),
+                                              ('second-loan', '2026-11-18', 'CNY', '16'),
+                                              ('wallet', '2026-11-18', 'CNY', '10'),
+                                              ('myr-wallet', '2026-11-18', 'MYR', '7')]:
+            ok(api.post('/api/v2/balance-records', json={'id': account + '-opening', 'subjectId': account,
+               'observedDate': day, 'currency': currency, 'amount': amount, 'source': 'Fixture statement',
+               'confirmed': True}), 201)
+        backup = ok(api.get('/api/v2/vault-backup'))
+        assert backup['schemaVersion'] == 3
+        ok(api.post(destination + '/vault-backup/restore', json=backup), 201)
+        retained = next(row for row in ok(api.get(destination + '/balance-records')) if row['id'] == 'loan-opening')
+        assert (retained['observedDate'], retained['currency'], retained['amount'], retained['confirmed']) == (
+            '2026-11-01', 'CNY', '24', True)
+        api.prefix = destination
+        for account, amount in [('wallet', '11'), ('loan', '21'), ('second-loan', '14'), ('myr-wallet', '9')]:
+            draft = save_balance(api, '2026-12-05', account, amount)
+        ok(publish(api, '2026-12-05', draft), 201)
+
+        for basis, start, end in [
+            ('period', '2026-12-01', '2026-12-31'),
+            ('period', '2026-11-01', '2026-11-30'),
+            ('period', '2026-10-31', '2026-12-08'),
+            ('period', '2026-11-01', '2026-12-08'),
+            ('period', '2026-11-01', '2026-11-01'),
+            ('record', '2026-12-08', '2026-12-08'),
+        ]:
+            report = ok(api.get(f'/api/v2/reports/overview-comparison?from={start}&to={end}&basis={basis}'))
+            item = next(row for row in report['currencies'] if row['currency'] == 'CNY')
+            chart = item['chartHistory']
+            index = chart['dates'].index('2026-11-01')
+            series = {row['id']: row['points'] for row in chart['series']}
+            prefix = 'earlier:' if 'earlier:living:loan' in series else ''
+            assert series[prefix + 'living:loan'][index] == '24'
+            assert series[prefix + 'living-liability:total'][index] is None
+            assert all(len(points) == len(chart['dates']) for points in series.values())
+            myr = next((row for row in report['currencies'] if row['currency'] == 'MYR'), None)
+            if end >= '2026-11-18':
+                assert myr is not None
+            if myr is not None:
+                myr_chart = myr['chartHistory'] or myr['history']
+                assert all(not row['id'].endswith('living:loan') for row in myr_chart['series'])
+            if start == '2026-12-01':
+                assert item['earlierToPublished']['liabilities']['opening']['earliestDate'] == '2026-11-01'
+                assert item['earlierToPublished']['liabilities']['delta'] == '-5'
+                assert item['movement']['liabilities']['delta'] is None
 
 
 def test_unmapped_future_ledger_schema_cannot_export_or_restore_an_old_format():

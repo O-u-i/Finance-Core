@@ -14,7 +14,8 @@ All three screenshots use a synthetic demo Vault. Select an image to view it at 
 ### Overview dashboard
 
 Compare Living balances and liabilities with Investment cash. Account history
-distinguishes published records from earlier observations.
+distinguishes published records from earlier observations and lets you jump to
+their dates. Planned net previews the latest confirmed CF plan version.
 
 [![Overview with period controls, balance summaries, account history and account shares](docs/images/overview.png)](docs/images/overview.png)
 

@@ -79,15 +79,20 @@ def history(connection) -> list[dict]:
     return rows(connection, TABLE) or [baseline(connection)]
 
 
+def latest_saved_version(connection) -> dict | None:
+    row = connection.execute(f'SELECT * FROM {TABLE} ORDER BY version DESC LIMIT 1').fetchone()
+    return dict(row) if row is not None else None
+
+
 def prepare(connection, expected: int | None) -> dict | None:
     if not connection.execute("SELECT 1 FROM sqlite_master WHERE name=?", (TABLE,)).fetchone():
         return None
-    last = connection.execute(f'SELECT * FROM {TABLE} ORDER BY version DESC LIMIT 1').fetchone()
-    current = dict(last) if last else baseline(connection)
+    last = latest_saved_version(connection)
+    current = last if last is not None else baseline(connection)
     if expected is not None and current['version'] != expected:
         from finance_core.personal_finance_snapshot import RevisionConflict
         raise RevisionConflict('The cash-flow plan changed. Refresh and review its latest version.')
-    if not last:
+    if last is None:
         insert(connection, current)
     return current
 

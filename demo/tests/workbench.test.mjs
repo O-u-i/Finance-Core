@@ -201,9 +201,40 @@ test('Cash-flow plans start in read mode with batch controls and saved forecast 
   assert.match(html, /<button[^>]* disabled=""[^>]*>Add plan<\/button>/);
   assert.match(html, /<button[^>]* disabled=""[^>]*>Confirm<\/button>/);
   assert.doesNotMatch(html, />Edit<|>Delete<|>Actions<|class="[^"]*monthly-plan-form/);
-  assert.match(html, /Current CF plan schema v3/);
+  assert.match(html, /Current CF plan v3/);
   assert.match(html, /Scheduled category totals/);
   assert.match(html, /CF inflow/);
+});
+
+test('Cash-flow plan rows and occurrence counts use the latest confirmed forecast', async () => {
+  const { default: MonthlyPlans } = await server.ssrLoadModule('/demo/src/pages/MonthlyPlans.jsx');
+  const { dueSchedule } = await server.ssrLoadModule('/demo/src/planSchedule.js');
+  const base = { commodityCode: 'CNY', amount: '40', dayOfMonth: 4, startDate: '2026-02-01', recurringMonthly: true };
+  assert.equal(dueSchedule(base), 'Day 4 each month');
+  assert.equal(dueSchedule({ ...base, repeatEveryMonths: 3 }), 'Feb / May / Aug / Nov · day 4');
+  assert.equal(dueSchedule({ ...base, repeatEveryMonths: 6 }), 'Feb / Aug · day 4');
+  assert.equal(dueSchedule({ ...base, repeatEveryMonths: 12 }), 'Feb · day 4');
+  assert.equal(dueSchedule({ ...base, recurringMonthly: false }), '2026-02-01');
+  const plan = { ...base, id: 'supplies', name: 'Synthetic supplies', kind: 'income', category: 'Essentials' };
+  const upcoming = { ...base, id: 'service', name: 'Synthetic service', kind: 'income', category: 'Utilities',
+    dayOfMonth: 1, startDate: '2026-12-07' };
+  const total = { currency: 'CNY', inflow: '40', outflow: '0', net: '40', count: 1 };
+  const planPreview = { version: 5, startDate: '2026-12-01', endDate: '2026-12-31',
+    plans: [plan, upcoming], nextDueDates: { service: '2027-01-01' }, currencies: [total],
+    categories: [{ ...total, category: 'Essentials' }],
+    occurrences: [{ planId: 'supplies', dueDate: '2026-12-04', amount: '40', currency: 'CNY', category: 'Essentials', kind: 'income' }] };
+  const html = render(MonthlyPlans, { fc: { route: { view: 'plans', tab: '2026-12' }, data: {
+    planPreview, planHistory: { currentVersion: 5, versions: [{ version: 5, effectiveDate: '2026-12-08' }] },
+    plans: [{ ...plan, kind: 'expense', name: 'Stale projection' }],
+    versionedPlanReport: { covered: true, versions: [4, 5], categories: [], occurrences: [] },
+  } } });
+  assert.match(html, /CF plan v5 · Latest confirmed forecast/);
+  assert.match(html, /Next 2027-01-01/);
+  assert.match(html, /Start date follows this month’s due date/);
+  assert.match(html, /Occurrences in all categories · CNY: Essentials × 1/);
+  assert.match(html, /Occurrences in Essentials · CNY: Synthetic supplies \(CF inflow\) × 1/);
+  assert.match(html, /Plan effective on each due date/);
+  assert.doesNotMatch(html, /Not in known schedule|Stale projection/);
 });
 
 test('shared date, month and file controls have English application-owned affordances', () => {
@@ -319,7 +350,7 @@ test('Overview shows separate currencies, backend statistics and only the larges
     assert.match(legacy, /15\.75/);
     assert.match(legacy, /65\.75/);
     assert.match(legacy, /Earlier observations · 2026-09-14/);
-    assert.match(legacy, /\+3\.5<\/strong><\/span> <span class="overview-delta-basis">from 2026-08 month-end/);
+    assert.match(legacy, /\+3\.5<\/strong><\/span> <span class="overview-delta-basis">from <time dateTime="2026-08">2026-08<\/time> month-end/);
     assert.match(legacy, /Account history formulas: Living balance = Earlier wallet/);
     assert.match(legacy, /Earlier wallet: 100 %/);
     assert.match(legacy, /<polyline/);
@@ -351,13 +382,23 @@ test('Overview shows separate currencies, backend statistics and only the larges
     assert.match(mixed, /<strong>70<\/strong>/);
     assert.match(mixed, /Earlier observations · Partial<\/span><span><strong>15\.75<\/strong> · 2026-09-14/);
     assert.match(mixed, /title="Published 70 − earlier 15\.75"/);
-    assert.match(mixed, /\+54\.25<\/strong><\/span> <span class="overview-delta-basis">2026-08 month-end → 2026-09-30<\/span><span class="overview-delta-source">Earlier → Published/);
+    assert.match(mixed, /\+54\.25<\/strong><\/span> <span class="overview-delta-basis"><time dateTime="2026-08">2026-08<\/time> month-end → <time dateTime="2026-09-30">2026-09-30<\/time><\/span><span class="overview-delta-source">Earlier → Published/);
   }
   const missing = render(OverviewResults, {report:{...report,basis:'record',currencies:[report.currencies[0]]},
     currencyCodes:['CNY', 'USD'], selectedCurrency:'USD'});
   assert.match(missing, /Charts in USD/);
   assert.doesNotMatch(missing, /CNY|undefined scheduled/);
   assert.equal((missing.match(/<figure class="overview-chart/g) || []).length, 4);
+  const preview = render(OverviewResults, { report: { ...report, currencies: [published] },
+    planPreview: { version: 5, effectiveDate: '2026-12-08', startDate: '2026-12-01', endDate: '2026-12-31',
+      currencies: [{ currency: 'CNY', net: '-24.5', inflow: '0', outflow: '24.5', count: 1 }],
+      plans: [{ id: 'service', name: 'Synthetic service', kind: 'expense', category: 'Test', commodityCode: 'CNY',
+        recurringMonthly: true, startDate: '2026-02-01', dayOfMonth: 4, repeatEveryMonths: 3, amount: '24.5' }] },
+  });
+  assert.match(preview, /<strong>-24\.5<\/strong>/);
+  assert.match(preview, /CF plan v5 · Latest confirmed forecast/);
+  assert.match(preview, /Feb \/ May \/ Aug \/ Nov · day 4/);
+  assert.match(preview, /Synthetic service/);
   assert.deepEqual(monthRange('2024-02'),{from:'2024-02-01',to:'2024-02-29'});
   assert.deepEqual(monthRange('1900-02'),{from:'1900-02-01',to:'1900-02-28'});
 });
@@ -416,6 +457,20 @@ test('mixed history identifies each Living source and keeps earlier nulls separa
   assert.match(html, /Living balance · total · Earlier observations/);
   assert.match(html, /stroke-dasharray="4 4"/);
   assert.match(html, /<strong>35<\/strong>/);
+  assert.match(html, /<strong>—<\/strong>/);
+});
+
+test('Account history exposes eligible dates and the known account at a partial point', async () => {
+  const { default: Lines } = await server.ssrLoadModule('/demo/src/pages/OverviewLineChart.jsx');
+  const sample = { kind: 'total', category: 'living-liability', name: 'Living liabilities', segment: 'living',
+    id: 'living-liability:total', formula: 'Two loans', points: ['40', null] };
+  const history = { dates: ['2026-10-15', '2026-11-01'], earlierCategories: ['living-liability'], series: [sample,
+    { ...sample, kind: 'account', name: 'Synthetic loan', id: 'living:loan', points: ['20', '24'] }] };
+  const html = render(Lines, { history, unit: 'CNY', published: true });
+  assert.match(html, /<label class="overview-history-date-control">History date/);
+  assert.match(html, /aria-label="History date in CNY"/);
+  assert.match(html, /<option[^>]*selected="">2026-11-01<\/option>/);
+  assert.match(html, /Synthetic loan<small>Earlier observations · Partial coverage<\/small><\/span><\/span><strong>24<\/strong>/);
   assert.match(html, /<strong>—<\/strong>/);
 });
 

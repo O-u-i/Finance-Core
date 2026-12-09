@@ -48,9 +48,8 @@ def earlier_group(scope: dict, links: set, kind: str) -> tuple[list, int]:
     return members, scope.get('unresolvedEnded', {}).get(kind, 0)
 
 
-def earlier_living(start: date, end: date, basis: str, state: dict, observations: list[dict]) -> dict:
+def earlier_living(start: date, end: date, basis: str, state: dict, balances: list[dict]) -> dict:
     """Keep earlier readings separate from published balances and cash evidence."""
-    balances = ordered_balances(observations)
     if not balances:
         return {}
     closing, _, _, closing_links = living_inputs(end, state, balances)

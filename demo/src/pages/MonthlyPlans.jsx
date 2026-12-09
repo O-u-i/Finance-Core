@@ -1,17 +1,21 @@
 import React, { useRef, useState } from 'react';
 import { id, localDate } from '../api.js';
 import { selectedRecordedMonth } from '../navigation.js';
+import { dueSchedule } from '../planSchedule.js';
 import { orderedRecords } from '../records.js';
-import { Button, Dialog, DialogError, Field, ListControls, MonthPicker, Panel, Select, Table } from '../components.jsx';
+import { Button, Dialog, DialogError, Field, Help, ListControls, MonthPicker, Panel, Select, Table } from '../components.jsx';
 import { useLedgerRead } from '../state.jsx';
 import LivingUpgradeNotice from '../LivingUpgradeNotice.jsx';
 
 const draftScope = 'cf-plan-update', editorScope = 'cf-plan-editor';
+const cashFlowLabel = kind => kind === 'income' ? 'CF inflow' : 'CF outflow';
 
 function PlanEditor({ fc, item, categories, onStage, onClose }) {
   const initial = item || { amount: '', kind: 'income', dayOfMonth: 1, startDate: localDate(), recurringMonthly: true, category: '' };
   const [category, setCategory] = useState(categories.includes(initial.category) ? initial.category : '');
   const [interval, setInterval] = useState(initial.recurringMonthly ? String(initial.repeatEveryMonths || 1) : 'once');
+  const [startDate, setStartDate] = useState(initial.startDate);
+  const [dueDay, setDueDay] = useState(initial.dayOfMonth);
   const [error, setError] = useState(null);
   const dirty = useRef(false);
   const currencies = (fc.data.commodities || []).filter(value => value.kind === 'currency' && value.status === 'active');
@@ -51,9 +55,17 @@ function PlanEditor({ fc, item, categories, onStage, onClose }) {
     <Select label="Currency" name="commodityCode" defaultValue={initial.commodityCode || currencies[0]?.code} options={currencyOptions}/>
     <Select label="Category" name={category ? 'category' : undefined} value={category} onChange={setCategory} options={[{ value: '', label: 'New category…' }, ...categories.map(value => ({ value, label: value }))]}/>
     {!category && <Field label="New category"><input name="category" required defaultValue={initial.category} placeholder="e.g. Salary or Housing"/></Field>}
-    <Select label="Repeat interval" help="One occurrence every 1, 3, 6 or 12 months, anchored to the start month. One time uses only the start date. No actual payment or Journal entry is created." value={interval} onChange={setInterval} options={[{ value:'1',label:'Monthly' },{ value:'3',label:'Quarterly' },{ value:'6',label:'Semi-annual' },{ value:'12',label:'Annual' },{ value:'once',label:'One time' }]}/>
-    {interval !== 'once' && <Field label="Due day (1–31)" help="The calendar day of each scheduled month, not a number of occurrences. Days 29–31 use the last valid day in shorter months. The first due date must be on or after the start date."><input name="dayOfMonth" type="number" min="1" max="31" required defaultValue={initial.dayOfMonth}/></Field>}
-    <Field label="Start date"><input name="startDate" type="date" required defaultValue={initial.startDate}/></Field>
+    <Select label="Repeat interval" value={interval} onChange={setInterval} options={[{ value:'1',label:'Monthly' },{ value:'3',label:'Quarterly' },{ value:'6',label:'Semi-annual' },{ value:'12',label:'Annual' },{ value:'once',label:'One time' }]}/>
+    <Field label="Start date" help={interval === 'once' ? 'The date of the single occurrence.' :
+      'The earliest eligible date. Its month sets the schedule for quarterly, semi-annual and annual plans.'}>
+      <input name="startDate" type="date" required value={startDate} onChange={event => setStartDate(event.target.value)}/>
+    </Field>
+    {interval !== 'once' && <Field label="Due day of month" help="Choose 1–31. Shorter months use their last day. A due day before the start date moves the first occurrence to the next scheduled month.">
+      <input name="dayOfMonth" type="number" min="1" max="31" required value={dueDay} onChange={event => setDueDay(event.target.value)}/>
+    </Field>}
+    {interval !== 'once' && Number(dueDay) >= 1 && Number(dueDay) <= 31 &&
+      <p className="plan-due-preview" aria-live="polite">{dueSchedule({ recurringMonthly: true,
+        startDate, dayOfMonth: Number(dueDay), repeatEveryMonths: Number(interval) })}</p>}
     <Field label="Note"><textarea name="note" rows={2} maxLength={4000} defaultValue={initial.note || ''}/></Field>
     </div><p className="form-boundary">Forecast only. Save to the draft, then select Confirm on the plan list.</p>
       <div className="actions"><Button type="submit" primary>Save to draft</Button></div>
@@ -73,18 +85,44 @@ function planChanges(draft) {
   };
 }
 
-function CategoryTotals({ report }) {
+const totalColumns = [['currency', 'Currency'], ['inflow', 'CF inflow'], ['outflow', 'CF outflow'], ['net', 'Planned net']];
+
+function CategoryTotals({ report, effective, plans }) {
   const [query, setQuery] = useState(''), [sort, setSort] = useState('category'), [descending, setDescending] = useState(false);
   const categories = [...new Set((report?.categories || []).map(item => item.category))].map(category => ({ category }));
-  return <Panel sectionKey="totals" title="Scheduled category totals" description="Backend-calculated forecasts for the selected month, not income received or spending incurred. Plan-list filters do not change these totals; currencies are never combined.">
+  const names = new Map(plans.map(plan => [plan.id, plan.name]));
+  const occurrences = row => {
+    const items = (report?.occurrences || []).filter(item => item.currency === row.currency &&
+      (row.category === undefined || item.category === row.category));
+    const counts = new Map();
+    for (const item of items) {
+      const title = row.category === undefined ? item.category || 'Uncategorized' :
+        `${names.get(item.planId) || item.planId} (${cashFlowLabel(item.kind)})`;
+      counts.set(title, (counts.get(title) || 0) + 1);
+    }
+    const category = row.category === undefined ? 'all categories' : row.category || 'Uncategorized';
+    return <span className="plan-occurrence-count">{row.count}{items.length > 0 &&
+      <Help label={`Occurrences in ${category} · ${row.currency}`}>
+        {[...counts].map(([title, count]) => `${title} × ${count}`).join(' + ')}
+      </Help>}
+    </span>;
+  };
+  const columns = [...totalColumns, ['count', 'Occurrences', occurrences]];
+  return <Panel sectionKey="totals" title="Scheduled category totals" description="Forecasts for the selected month. Plan-list filters leave these totals intact. Each currency has its own total.">
     {!report ? <p>Plan totals are not available.</p> : <>
-      {report.covered === false && <p role="status">Plan history covers only part of this month. The table shows known scheduled occurrences.</p>}
-      {report.versions?.length > 0 && <p>Effective versions · {report.versions.map(version => `v${version}`).join(', ')}</p>}
-      <Table caption="All scheduled plans by currency" rows={report.currencies} columns={[[ 'currency', 'Currency' ], ['inflow', 'CF inflow'], ['outflow', 'CF outflow'], ['net', 'Planned net'], ['count', 'Occurrences']]}/>
+      {report.version != null && <p>CF plan v{report.version} · Latest confirmed forecast</p>}
+      <Table caption="All scheduled plans by currency" rows={report.currencies} columns={columns}/>
       <ListControls label="Categories" columns={[[ 'category', 'Category' ]]} sort={sort} setSort={setSort} descending={descending} setDescending={setDescending} query={query} setQuery={setQuery}/>
       <div className="account-stack">{orderedRecords(categories, [[ 'category', 'Category' ]], sort, descending, query).map(({ category }) => <section className="t-account-card" key={category}>
-        <h3>{category || 'Uncategorized'}</h3><Table controls={false} caption={`${category || 'Uncategorized'} forecast`} rows={report.categories.filter(item => item.category === category)} columns={[[ 'currency', 'Currency' ], ['inflow', 'CF inflow'], ['outflow', 'CF outflow'], ['net', 'Planned net'], ['count', 'Occurrences']]}/>
+        <h3>{category || 'Uncategorized'}</h3><Table controls={false} caption={`${category || 'Uncategorized'} forecast`}
+          rows={report.categories.filter(item => item.category === category)} columns={columns}/>
       </section>)}</div>
+      {effective && <details className="settings-fold"><summary>Plan effective on each due date</summary>
+        <p>{effective.versions.map(version => `v${version}`).join(', ') || 'No effective version'}
+          {effective.covered === false && ' · Some dates lack plan history'}</p>
+        <Table controls={false} caption="Effective schedule totals" rows={effective.categories}
+          columns={[[ 'category', 'Category' ], ...totalColumns, ['count', 'Occurrences']]}/>
+      </details>}
     </>}
   </Panel>;
 }
@@ -93,7 +131,7 @@ function PlanHistory({ fc, history, updating }) {
   const [selected, setSelected] = useState(null);
   const read = useLedgerRead(fc, selected ? `/cf-plan-versions/${selected.version}` : null);
   if (!history) return null;
-  return <Panel sectionKey="version-history" title="Plan version history" description={`Restoring an earlier schema appends v${history.currentVersion + 1}. Previous versions stay archived and their scheduled history is retained.`}>
+  return <Panel sectionKey="version-history" title="Plan version history" description={`Restoring an earlier plan appends v${history.currentVersion + 1}. Previous versions stay archived and their scheduled history is retained.`}>
     <Table controls={false} caption="Cash-flow plan versions" rows={history.versions} rowKey="version" columns={[
       ['version', 'Version', row => `v${row.version}`], ['effectiveDate', 'Effective date'],
       ['status', 'Status', row => row.status === 'current' ? 'Current' : 'Archived'],
@@ -107,8 +145,8 @@ function PlanHistory({ fc, history, updating }) {
       {read.data && <>
         <p>Effective {read.data.effectiveDate} · {read.data.status} · {read.data.plans.length} planned items</p>
         <Table rows={read.data.plans} caption="Plans in this version" rowKey="id" columns={[
-          ['name', 'Name'], ['kind', 'Cash flow'], ['amount', 'Amount'], ['commodityCode', 'Currency'],
-          ['category', 'Category'], ['startDate', 'Start date'], ['dayOfMonth', 'Due day'],
+          ['name', 'Name'], ['kind', 'Cash flow', item => cashFlowLabel(item.kind)], ['amount', 'Amount'], ['commodityCode', 'Currency'],
+          ['category', 'Category'], ['startDate', 'Start date'], ['dayOfMonth', 'Due schedule', dueSchedule],
           ['repeatEveryMonths', 'Frequency', item => item.recurringMonthly ? `Every ${item.repeatEveryMonths} month(s)` : 'One time'],
         ]}/>
         {selected.version < history.currentVersion && <div className="actions report-actions"><Button primary disabled={updating || fc.busy || fc.readonly} onClick={async () => {
@@ -124,7 +162,8 @@ function PlanHistory({ fc, history, updating }) {
 }
 
 export default function MonthlyPlans({ fc }) {
-  const plans = fc.data.plans || [], report = fc.data.versionedPlanReport || fc.data.planReport;
+  const preview = fc.data.planPreview;
+  const plans = preview?.plans ?? fc.data.plans ?? [], report = preview || fc.data.planReport;
   const history = fc.data.planHistory, currentVersion = history?.currentVersion;
   const [draft, setDraft] = useState(null), [editor, setEditor] = useState(null);
   const [category, setCategory] = useState(''), [kind, setKind] = useState('');
@@ -161,7 +200,8 @@ export default function MonthlyPlans({ fc }) {
   };
   const rows = displayedPlans.filter(item => (!categoryFilter || item.category === categoryFilter) && (!kind || item.kind === kind)).map(item => {
     const occurrence = report?.occurrences.find(value => value.planId === item.id);
-    return { ...item, pending: pendingIds.has(item.id), dueDate: occurrence?.dueDate, scheduledAmount: occurrence?.amount };
+    return { ...item, pending: pendingIds.has(item.id), dueDate: occurrence?.dueDate, scheduledAmount: occurrence?.amount,
+      nextDueDate: preview?.nextDueDates?.[item.id] };
   });
   return <>
     <Panel sectionKey="manage" title="Manage plans" description="Forecast expected inflows and outflows on a monthly, quarterly, semi-annual, annual or one-time schedule."
@@ -174,7 +214,7 @@ export default function MonthlyPlans({ fc }) {
         }}>Cancel update</Button>}
       </div>}>
       {history && <div className="living-batch-toolbar">
-        <p><strong>Current CF plan schema v{currentVersion}</strong> · Effective {history.versions[0].effectiveDate} · {history.versions.length - 1} archived</p>
+        <p><strong>Current CF plan v{currentVersion}</strong> · Effective {history.versions[0].effectiveDate} · {history.versions.length - 1} archived</p>
         <Button type="button" onClick={() => document.querySelector('#main-content [data-section-key="version-history"]')?.scrollIntoView({
           behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
         })}>View version history</Button>
@@ -190,17 +230,28 @@ export default function MonthlyPlans({ fc }) {
             if (confirm(`Remove "${item.name}" from the cash-flow plan?`)) stage(displayedPlans.filter(plan => plan.id !== item.id));
           }}>Delete</Button>
         </div>]] : []),
-        ['category', 'Category'], ['kind', 'Cash flow', item => item.kind === 'income' ? 'CF inflow' : 'CF outflow'], ['amount', 'Planned amount'], ['commodityCode', 'Currency'],
+        ['category', 'Category'], ['kind', 'Cash flow', item => cashFlowLabel(item.kind)], ['amount', 'Planned amount'], ['commodityCode', 'Currency'],
         ['repeatEveryMonths', 'Repeat interval', item => item.recurringMonthly ? ({1:'Monthly',3:'Quarterly',6:'Semi-annual',12:'Annual'})[item.repeatEveryMonths || 1] : 'One time'],
-        ['dayOfMonth', 'Due day', item => item.recurringMonthly ? item.dayOfMonth : 'Start date'], ['startDate', 'Start date'],
-        ['dueDate', 'Scheduled this month', item => item.pending ? '—' : item.dueDate ? `${item.dueDate} · ${item.scheduledAmount}` : 'Not in known schedule'],
+        ['dayOfMonth', 'Due schedule', dueSchedule], ['startDate', 'Start date'],
+        ['dueDate', 'Scheduled this month', item => {
+          if (item.pending) return 'Pending confirmation';
+          if (item.dueDate) return `${item.dueDate} · ${item.scheduledAmount}`;
+          if (item.nextDueDate) {
+            // The first month's nominal due date can precede an item's start.
+            const startsAfterDueDay = item.recurringMonthly && item.startDate >= preview.startDate && item.startDate <= preview.endDate;
+            return <>Next {item.nextDueDate}<small className="plan-schedule-reason">
+              {startsAfterDueDay ? 'Start date follows this month’s due date' : 'No occurrence this month'}
+            </small></>;
+          }
+          return report ? 'No occurrence this month' : 'Forecast unavailable';
+        }],
         ['note', 'Note', item => item.note ? <details><summary>Note</summary><p className="note-text">{item.note}</p></details> : '—'],
       ]}/>
     </Panel>
     {editor && <PlanEditor fc={fc} item={editor.item} categories={categories} onClose={() => setEditor(null)} onStage={item => {
       stage(editor.item ? displayedPlans.map(plan => plan.id === item.id ? item : plan) : [...displayedPlans, item]);
     }}/>}
-    <CategoryTotals report={report}/>
+    <CategoryTotals report={report} effective={fc.data.versionedPlanReport} plans={plans}/>
     {history ? <PlanHistory fc={fc} history={history} updating={!!draft}/> : <Panel title="Plan version history" sectionKey="version-history">
       <LivingUpgradeNotice fc={fc} feature="Cash-flow plan history and rollback"/>
     </Panel>}
