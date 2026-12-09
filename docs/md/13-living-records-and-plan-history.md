@@ -1,6 +1,6 @@
 # Living records and cash-flow plan history
 
-Finance Core 3.13.0 uses ledger schema 4 for complete Living records, cash evidence, warning thresholds and CF plan history. Comparison and history endpoints require an owner session and an explicit Workspace. Reader API 3.12.0 remains independently authorized.
+Finance Core 3.14.0 uses ledger schema 4 for complete Living records, cash evidence, warning thresholds and CF plan history. Comparison, publishing and whole-record history require an owner session and an explicit Workspace. The [independently authorized reader](12-financial-reader-access.md) can return one exact published account balance, not those complete records.
 
 ## Records and plan versions
 

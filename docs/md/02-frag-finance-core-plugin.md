@@ -1,21 +1,21 @@
-# Optional Finance Core reader for FRAG-harness (v1.12.0)
+# Optional Finance Core reader for FRAG-harness (v1.13.0)
 
-Finance Core product 3.13.0 runs independently with API 3.12.0, ledger schema 4 for new Vaults and registry schema 1. FC owns financial calculations, authentication, storage and writes. The optional protocol-2 reader supplies selected evidence to FRAG's authorization and review workflow.
+Finance Core product 3.14.0 runs independently with API 3.13.0, ledger schema 4 for new Vaults and registry schema 1. FC owns financial calculations, authentication, storage and writes. The optional protocol-2 reader supplies selected evidence to FRAG's authorization and review workflow.
 
 ## Compatibility and artifact
 
 | Item | Required version or path |
 | --- | --- |
 | FRAG plugin protocol | 2 |
-| FRAG host | 1.13.4 or later |
-| FC API | 3.12.0 |
-| Reader version | 1.12.0 |
+| FRAG host | Matching 1.15.1 build that pins this reader |
+| FC API | 3.13.0 |
+| Reader version | 1.13.0 |
 | Capability | `evidence.read` |
-| Archive | `docs/release/finance-core-frag-plugin-v1.12.0.zip` |
+| Archive | `docs/release/finance-core-frag-plugin-v1.13.0.zip` |
 | Source | `plugins/finance-core/manifest.json`, `adapter.py`, `ui.js` |
-| Archive SHA-256 | `44beb0b0de95cc5fad3d5598bde29c3434295c8b95912116ca1b8671712c3886` |
+| Archive SHA-256 | `0067e79e241b7612f679d90a470d142267729ced05ab5a5792ac5975c77c24ae` |
 
-The archive contains exactly those three root files. The manifest pins both code files and the host pins the archive bytes. `python tools/build_frag_plugin.py --check` verifies the current source and archive. Source files use LF to preserve those bytes. Archives through 1.11.0 remain available for their original API pins. The current FRAG Host requires an update to load the local 1.12.0 candidate.
+The archive contains exactly those three root files. The manifest pins both code files and the host pins the archive bytes. `python tools/build_frag_plugin.py --check` verifies the current source and archive. Source files use LF to preserve those bytes. Archives through 1.12.0 remain available for their original API pins.
 
 `ui.js` and the adapter's legacy GET dashboard routes remain archive compatibility content. Native FRAG does not mount a plugin UI, generic catalog or Dashboard. Journal changes open standalone FC and require FC authentication.
 
@@ -32,8 +32,19 @@ Connection checking fetches metadata only: health, token-self claims, active Wor
 - `list_scopes(scope_id=None)` returns configured IDs in active, token-accessible Workspaces. Monthly, month-to-date and economic labels are synthesized from exact IDs; discovery never fetches every configured report.
 - `read_evidence_request(request)` accepts exactly `protocolVersion`, `pluginId`, `scopeId`, `recordIds`; protocol is integer 2. It returns the same protocol/plugin/scope and records in request order.
 - One request names one Workspace and one to ten distinct configured IDs; the total configured record whitelist is also capped at ten. Arbitrary routes, wildcard dates/months, duplicate IDs, unlisted records and cross-Workspace expansion are rejected.
-- Each record has exactly `recordId`, `label`, `text`, `revision`. The adapter verifies Workspace and record identity and uses GET only. Health must identify `finance-core`, `ok` and API `3.12.0`.
+- Each record has exactly `recordId`, `label`, `text`, `revision`. The adapter verifies Workspace and record identity and uses GET only. Health must identify `finance-core`, `ok` and API `3.13.0`.
 - `source_revision()` binds supplier URL and whitelist without HTTP or credentials. The host checks package/configuration revisions before and after reads and rechecks record revisions at completion.
+
+### Published Living balance
+
+`published-living-balance:account:<opaque-id>:YYYY-MM-DD` maps to one
+`GET /api/v3/workspaces/{workspaceId}/reader/published-living-balances/{itemId}?observedDate=YYYY-MM-DD`.
+The signed-in owner or an active, dedicated **selected item** grant for that
+Living account can read it. The adapter verifies the exact date, account,
+Workspace and content hash, and preserves the stored amount and currency.
+It exposes only the current published revision for that date. It does not use
+drafts, other dates, ordinary balance observations or postings. FRAG separately
+approves the dated record. Discovery does not prefetch the balance.
 
 ### Monthly report
 

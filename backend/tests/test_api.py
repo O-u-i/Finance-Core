@@ -30,8 +30,8 @@ def test_health_declares_versioned_contract(tmp_path: Path):
     with client(tmp_path) as api:
         response = api.get("/api/v3/health")
         assert response.status_code == 200
-        assert response.json()["apiVersion"] == "3.12.0"
-        assert response.json()["serviceVersion"] == "3.13.0"
+        assert response.json()["apiVersion"] == "3.13.0"
+        assert response.json()["serviceVersion"] == "3.14.0"
         assert response.json()["ledgerSchemaVersion"] == 4
         assert response.json()["registrySchemaVersion"] == 1
         assert api.get("/api/v1/health").status_code == 404

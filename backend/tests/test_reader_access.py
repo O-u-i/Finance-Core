@@ -89,6 +89,66 @@ def test_selected_grant_cannot_pre_authorize_unknown_future_items(tmp_path):
         assert api.get('/api/v3/access-tokens').json()['data'] == []
 
 
+def test_published_living_reader_returns_only_the_latest_confirmed_account_and_date(tmp_path):
+    from test_living_package import complete, configure, ok, publish, save_balance
+    from test_v2 import client
+
+    with client(tmp_path) as scoped:
+        configure(scoped)
+        api, prefix = scoped.api, scoped.prefix
+        wid = prefix.rsplit('/', 1)[1]
+        items = {item['label']: item['id'] for item in ok(api.get(prefix + '/reader/catalog'))['items']}
+        target, other = items['wallet'], items['loan']
+        day = '2026-08-31'
+        path = f'{prefix}/reader/published-living-balances/{target}'
+        first = complete(scoped, day, '212.34')
+        save_balance(scoped, '2026-09-01', 'wallet', '777.77')
+
+        def grant(mode, ids):
+            return api.post('/api/v3/access-tokens', json={
+                'name': 'Synthetic balance reader', 'workspaceIds': [wid], 'scopes': ['ledger:read'],
+                'readGrant': {'mode': mode, 'itemIds': ids},
+            }).json()
+
+        token = grant('selected', [target])
+        headers = {'Authorization': 'Bearer ' + token['token']}
+        response = api.get(path, params={'observedDate': day}, headers=headers)
+        assert response.headers['Cache-Control'] == 'no-store'
+        data = ok(response)
+        assert response.json() == {'workspaceId': wid, 'readOnly': True, 'data': data}
+        assert data == {
+            'accountItemId': target, 'label': 'wallet', 'observedDate': day, 'amount': '212.34', 'currency': 'CNY',
+            'publishedRecordId': first['id'], 'publishedRevision': 1, 'revision': data['revision'],
+        }
+        assert not ok(api.get(f'{prefix}/reader/items/{target}', headers=headers))['content']['observations']
+
+        draft = save_balance(scoped, day, 'wallet', '199.87')
+        assert ok(api.get(path, params={'observedDate': day}, headers=headers)) == data
+        updated = ok(publish(scoped, day, draft, 'Synthetic correction, not reader evidence'), 201)
+        corrected = ok(api.get(path, params={'observedDate': day}, headers=headers))
+        assert corrected['publishedRevision'] == 2 and corrected['publishedRecordId'] == updated['id']
+        assert corrected['amount'] == '199.87' and corrected['revision'] != data['revision']
+        assert ok(api.get(path, params={'observedDate': day}, headers=headers)) == corrected
+
+        for missing in ('2026-08-30', '2026-09-01'):
+            assert api.get(path, params={'observedDate': missing}, headers=headers).status_code == 404
+        for invalid in ('20260831', '2026-02-30', '2026-08'):
+            assert api.get(path, params={'observedDate': invalid}, headers=headers).status_code == 422
+        assert api.get(path, headers=headers).status_code == 422
+        assert api.get(path.replace(target, other), params={'observedDate': day}, headers=headers).status_code == 403
+        for mode in ('all', 'living'):
+            broad = {'Authorization': 'Bearer ' + grant(mode, [])['token']}
+            assert api.get(path, params={'observedDate': day}, headers=broad).status_code == 403
+        wrong_kind = {'Authorization': 'Bearer ' + grant('selected', [items['pool']])['token']}
+        assert api.get(path.replace(target, items['pool']), params={'observedDate': day}, headers=wrong_kind).status_code == 403
+        assert api.get(prefix + '/living-records/' + first['id'], headers=headers).status_code == 403
+        assert api.get(path.replace(wid, create_workspace(api, 'Other Vault')['id']), params={'observedDate': day},
+                       headers=headers).status_code == 404
+
+        ok(api.post('/api/v3/access-tokens/' + token['data']['id'] + '/revoke'))
+        assert api.get(path, params={'observedDate': day}, headers=headers).status_code == 401
+
+
 def test_whole_vault_catalog_and_safe_records_cover_real_financial_item_shapes(tmp_path):
     from test_v2 import client
     from test_personal_finance import seed_personal

@@ -1,6 +1,6 @@
 # Portfolio review exchange
 
-Finance Core API 3.12.0 accepts a bounded Portfolio-Lab (PL) review summary through a separate metadata workflow. FC calculates holdings and P&L from its own recorded lots, postings and quotes.
+Finance Core API 3.12.0 introduced a bounded Portfolio-Lab (PL) review summary through a separate metadata workflow; API 3.13.0 retains that contract. FC calculates holdings and P&L from its own recorded lots, postings and quotes.
 
 ## Approve, deliver and verify
 
@@ -22,4 +22,4 @@ Create a separate connection in **Settings → Read-only connections → Selecte
 - Realized P&L uses postings on nominated income or expense accounts for selected disposals and their reversals in the inclusive window. A mixed disposal or a disposal without a nominated posting makes the affected currency's realized P&L unknown. The owner selects dedicated strategy accounts and checks their coverage.
 - Amounts use decimal strings. Currencies remain separate and external completeness is unknown. The receipt persists while the outcome can change with backdated entries or price corrections. Recheck the evidence revision when using it in a review.
 
-The official reader `1.12.0` serves this item through protocol `2`. FC contract tests and the reader ran on synthetic inputs. The running FRAG Host needs its own matching archive pin and native acceptance. [Reader artifact](02-frag-finance-core-plugin.md).
+The official reader `1.13.0` retains this item through protocol `2`. FC contract tests and the reader ran on synthetic inputs. The running FRAG Host needs its own matching archive pin and native acceptance. [Reader artifact](02-frag-finance-core-plugin.md).

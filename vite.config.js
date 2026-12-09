@@ -10,7 +10,7 @@ export default defineConfig({
   },
   optimizeDeps: { entries: ['index.html'] },
   build: {
-    outDir: 'dist/v3.13.0',
+    outDir: 'dist/v3.14.0',
     emptyOutDir: false,
     modulePreload: false,
     rollupOptions: {

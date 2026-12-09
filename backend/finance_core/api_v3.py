@@ -185,14 +185,14 @@ def create_v3_routers(
             "apiVersion": API_VERSION,
             "ledgerSchemaVersion": CURRENT_SCHEMA,
             "registrySchemaVersion": REGISTRY_SCHEMA_VERSION,
-            "supportedApiVersions": ["3.0.0", "3.1.0", "3.1.1", "3.2.0", "3.3.0", "3.4.0", "3.5.0", "3.6.0", "3.7.0", "3.8.0", "3.9.0", "3.10.0", "3.11.0", API_VERSION],
+            "supportedApiVersions": ["3.0.0", "3.1.0", "3.1.1", "3.2.0", "3.3.0", "3.4.0", "3.5.0", "3.6.0", "3.7.0", "3.8.0", "3.9.0", "3.10.0", "3.11.0", "3.12.0", API_VERSION],
             "buildCommit": request.app.state.build_commit,
             "releaseCommit": request.app.state.release_commit,
             "capabilities": [
                 "workspace-vaults", "workspace-scoped-api", "scoped-access-tokens",
                 "reversible-business-cud", "reversible-workspace-quarantine",
                 "decimal-strings", "aggregate-ledger", "linked-reversal", "portfolio-review-v1",
-                "versioned-cash-flow-plans", "published-living-records", "record-period-comparisons",
+                "versioned-cash-flow-plans", "published-living-records", "record-period-comparisons", "published-living-balance-reader",
             ],
         }
 

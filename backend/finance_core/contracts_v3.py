@@ -4,6 +4,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from finance_core.models_living import Amount, Identity, Version
 from finance_core.models_v2 import (
     Account,
     Commodity,
@@ -75,6 +76,23 @@ class ReaderItemEvidence(ContractModel):
 class ReaderItemResponse(ContractModel):
     workspace_id: str = Field(alias='workspaceId')
     data: ReaderItemEvidence
+    read_only: Literal[True] = Field(alias='readOnly')
+
+
+class PublishedLivingBalance(ContractModel):
+    account_item_id: str = Field(alias='accountItemId', pattern=r'^account:[a-f0-9]{32}$')
+    label: Identity
+    observed_date: ObservedDate = Field(alias='observedDate')
+    amount: Amount
+    currency: str = Field(min_length=1, max_length=24)
+    published_record_id: Identity = Field(alias='publishedRecordId')
+    published_revision: Version = Field(alias='publishedRevision')
+    revision: str = Field(pattern=r'^[a-f0-9]{64}$')
+
+
+class PublishedLivingBalanceResponse(ContractModel):
+    workspace_id: str = Field(alias='workspaceId')
+    data: PublishedLivingBalance
     read_only: Literal[True] = Field(alias='readOnly')
 
 

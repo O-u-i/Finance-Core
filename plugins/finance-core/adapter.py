@@ -1,4 +1,4 @@
-"""Optional FRAG protocol 2 adapter for Finance Core API 3.12.0.
+"""Optional FRAG protocol 2 adapter for Finance Core API 3.13.0.
 
 The legacy read hook remains available. FRAG loads this module; FC does not.
 """
@@ -16,8 +16,9 @@ import httpx
 from fastapi import APIRouter, HTTPException, Query
 
 PREFIX = "/api/plugins/finance-core"
-API_VERSION = "3.12.0"
+API_VERSION = "3.13.0"
 RECORD_ID = re.compile(r"^(?:(entry|draft):([A-Za-z0-9][A-Za-z0-9._-]{0,127})|monthly-review:([0-9]{4}-(?:0[1-9]|1[0-2]))|economic-evidence:([0-9]{4}-[0-9]{2}-[0-9]{2}):([0-9]{4}-[0-9]{2}-[0-9]{2})|month-to-date:([0-9]{4}-[0-9]{2}-[0-9]{2}))$")
+PUBLISHED_BALANCE_ID = re.compile(r'published-living-balance:(account:[a-f0-9]{32}):([0-9]{4}-[0-9]{2}-[0-9]{2})')
 WORKSPACE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 MAX_RECORDS = 10
 FINANCIAL_ITEM = re.compile(r'^(?:(?:account|asset|plan|arrangement|transfer):[a-f0-9]{32}|portfolio-review:[a-f0-9]{64})$')
@@ -53,9 +54,16 @@ class FcIncompatible(Exception):
 
 
 def _valid_record_id(value: object) -> bool:
-    if isinstance(value, str) and value.startswith('finance-item:'):
+    if not isinstance(value, str):
+        return False
+    if value.startswith('finance-item:'):
         return FINANCIAL_ITEM.fullmatch(value[len('finance-item:'):]) is not None
-    if not isinstance(value, str) or not (match := RECORD_ID.fullmatch(value)):
+    if balance := PUBLISHED_BALANCE_ID.fullmatch(value):
+        try:
+            return date.fromisoformat(balance[2]) <= datetime.now(timezone(timedelta(hours=8))).date()
+        except ValueError:
+            return False
+    if not (match := RECORD_ID.fullmatch(value)):
         return False
     if match[4] is not None:
         try:
@@ -547,7 +555,32 @@ def _portfolio_review(data, workspace_id, item_id):
     return data
 
 
+def _published_balance(data, account_item_id, day):
+    fields = 'accountItemId label observedDate currency amount publishedRecordId publishedRevision revision'
+    if (not isinstance(data, dict) or set(data) != set(fields.split())
+            or data['accountItemId'] != account_item_id or data['observedDate'] != day
+            or any(not isinstance(data[key], str) or not (1 <= len(data[key]) <= limit and data[key].strip())
+                   for key, limit in [('label', 120), ('currency', 24), ('publishedRecordId', 120)])
+            or not isinstance(data['amount'], str) or not re.fullmatch(r'-?[0-9]{1,48}(?:\.[0-9]{1,18})?', data['amount'])
+            or type(data['publishedRevision']) is not int or data['publishedRevision'] < 1):
+        raise FcUnavailable('Finance Core returned an invalid published Living balance.')
+    canonical = json.dumps({key: value for key, value in data.items() if key != 'revision'},
+                           sort_keys=True, ensure_ascii=False, separators=(',', ':'))
+    if data['revision'] != hashlib.sha256(canonical.encode('utf-8')).hexdigest():
+        raise FcUnavailable('Finance Core returned a mismatched published balance revision.')
+    return data
+
+
 def _record(client: httpx.Client, workspace_id: str, record_id: str) -> dict:
+    if match := PUBLISHED_BALANCE_ID.fullmatch(record_id):
+        account_item_id, day = match.groups()
+        path = (f"/api/v3/workspaces/{quote(workspace_id, safe='')}/reader/"
+                f"published-living-balances/{quote(account_item_id, safe='')}?observedDate={day}")
+        payload = _get(client, path)
+        if (set(payload) != {'workspaceId', 'readOnly', 'data'} or payload['workspaceId'] != workspace_id
+                or payload['readOnly'] is not True):
+            raise FcUnavailable('Finance Core returned a mismatched Workspace response.')
+        return _published_balance(payload['data'], account_item_id, day)
     if record_id.startswith('finance-item:') and _valid_record_id(record_id):
         item_id = record_id[len('finance-item:'):]
         portfolio = item_id.startswith('portfolio-review:')
@@ -595,6 +628,8 @@ def _record(client: httpx.Client, workspace_id: str, record_id: str) -> dict:
 def _label(record_id: str, data: dict) -> str:
     if record_id.startswith('finance-item:'):
         return data['label']
+    if record_id.startswith('published-living-balance:'):
+        return f"{data['label']} · Published Living balance · {record_id.rsplit(':', 1)[1]}"
     if record_id.startswith('month-to-date:'):
         return f'Month-to-date through {record_id.split(":")[1]} (partial; posted Journal only)'
     if record_id.startswith('economic-evidence:'):
@@ -608,6 +643,10 @@ def _label(record_id: str, data: dict) -> str:
 
 
 def _evidence(record_id: str, data: dict) -> dict[str, str]:
+    if record_id.startswith('published-living-balance:'):
+        return {'recordId': record_id, 'label': _label(record_id, data), 'revision': data['revision'],
+                'text': 'Recorded balance from the effective published Living revision for this exact date.\n'
+                        + json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(',', ':'))}
     if record_id.startswith('finance-item:portfolio-review:'):
         return {'recordId': record_id, 'label': data['label'], 'revision': data['revision'],
                 'text': 'Portfolio review from an approved PL summary and selected FC accounts. External completeness is unknown.\n'
@@ -707,9 +746,19 @@ def list_scopes(scope_id: str | None = None) -> dict:
                 if scope_id is not None:
                     raise ValueError("Invalid Workspace scope.")
                 continue
-            names = {item['id']: item['label'] for item in _reader_catalog(client, workspace_id)['items']} if any(item.startswith('finance-item:') for item in ids) else {}
-            records = [{"id": item, "label": _label(item, {'label': names[item[len('finance-item:'):]]} if item.startswith('finance-item:') else {} if item.startswith(("monthly-review:", 'economic-evidence:', 'month-to-date:')) else _record(client, workspace_id, item))}
-                       for item in ids]
+            names = {item['id']: item['label'] for item in _reader_catalog(client, workspace_id)['items']} if any(
+                item.startswith(('finance-item:', 'published-living-balance:')) for item in ids) else {}
+            records = []
+            for item in ids:
+                if match := PUBLISHED_BALANCE_ID.fullmatch(item):
+                    metadata = {'label': names[match[1]]}
+                elif item.startswith('finance-item:'):
+                    metadata = {'label': names[item.removeprefix('finance-item:')]}
+                elif item.startswith(('monthly-review:', 'economic-evidence:', 'month-to-date:')):
+                    metadata = {}
+                else:
+                    metadata = _record(client, workspace_id, item)
+                records.append({'id': item, 'label': _label(item, metadata)})
             result.append({"id": workspace_id, "label": workspace.get("displayName", workspace_id),
                            "records": records})
         return {"scopes": result}

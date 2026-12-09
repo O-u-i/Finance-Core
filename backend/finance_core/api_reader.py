@@ -2,11 +2,15 @@
 from hashlib import sha256
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
 
 from finance_core.api_v3 import registry, workspace_context
-from finance_core.contracts_v3 import ReaderCatalogResponse, ReaderItemResponse, BEARER_OR_SESSION_SECURITY, STANDARD_ERROR_RESPONSES
-from finance_core.reader_reports import catalog, item_evidence
+from finance_core.contracts_v3 import (
+    BEARER_OR_SESSION_SECURITY, STANDARD_ERROR_RESPONSES, PublishedLivingBalanceResponse,
+    ReaderCatalogResponse, ReaderItemResponse,
+)
+from finance_core.models_personal import ObservedDate
+from finance_core.reader_reports import catalog, item_evidence, published_living_balance
 from finance_core.portfolio_review import portfolio_outcome
 from finance_core.portfolio_review_contract import MAX_REVIEW_BYTES, PortfolioReaderResponse, canonical
 from finance_core.portfolio_review_store import ITEM_PREFIX, read_receipt, review_item, review_items
@@ -66,6 +70,30 @@ def create_reader_router():
             raise HTTPException(403, detail={'code': 'TOKEN_SCOPE_DENIED', 'message': str(error)}) from error
         except ValueError as error:
             raise HTTPException(409, detail={'code': 'READER_SETUP_REQUIRED', 'message': 'Financial reader data requires review.'}) from error
+        return {'workspaceId': request.state.workspace_id, 'data': value, 'readOnly': True}
+
+    @router.get('/reader/published-living-balances/{item_id}', response_model=PublishedLivingBalanceResponse,
+                openapi_extra={**extra, 'x-fc-required-grant': 'selected-living-account'})
+    def reader_published_living_balance(
+        item_id: Annotated[str, Path(pattern=r'^account:[a-f0-9]{32}$')],
+        observed_date: Annotated[ObservedDate, Query(alias='observedDate', pattern=r'^[0-9]{4}-[0-9]{2}-[0-9]{2}$')],
+        request: Request, response: Response,
+    ):
+        actor = request.state.actor
+        grant = actor.read_grant
+        try:
+            if not actor.is_admin and (not grant or grant['mode'] != 'selected' or item_id not in grant['itemIds']):
+                raise PermissionError()
+            value = published_living_balance(request.state.database, item_id, observed_date)
+            if not actor.is_admin and not registry(request).token_is_active(actor.actor_id):
+                raise PermissionError()
+        except PermissionError:
+            raise HTTPException(403, detail={'code': 'TOKEN_SCOPE_DENIED', 'message': 'An active explicit Living account grant is required.'}) from None
+        except LookupError:
+            raise HTTPException(404, detail={'code': 'RESOURCE_NOT_FOUND', 'message': 'No published Living balance for this account and date.'}) from None
+        except ValueError:
+            raise HTTPException(409, detail={'code': 'READER_SETUP_REQUIRED', 'message': 'The selected published balance requires schema 4 and consistent data.'}) from None
+        response.headers['Cache-Control'] = 'no-store'
         return {'workspaceId': request.state.workspace_id, 'data': value, 'readOnly': True}
 
     @router.get('/reader/portfolio-reviews/{receipt_id}', response_model=PortfolioReaderResponse,

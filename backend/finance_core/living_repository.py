@@ -25,12 +25,16 @@ CASH = 'living_cash_reviews_v4'
 THRESHOLDS = 'living_thresholds_v4'
 
 
-def read_records(connection, *, history: bool = False, through: str | None = None) -> list[dict]:
+def read_records(connection, *, history: bool = False, through: str | None = None,
+                 observed_date: str | None = None) -> list[dict]:
     query = f'SELECT * FROM {RECORDS} r'
-    conditions, parameters = [], ()
+    conditions, parameters = [], []
     if through is not None:
         conditions.append('r.observed_date<=?')
-        parameters = (through,)
+        parameters.append(through)
+    if observed_date is not None:
+        conditions.append('r.observed_date=?')
+        parameters.append(observed_date)
     if not history:
         conditions.append(f'r.id NOT IN (SELECT supersedes FROM {RECORDS} WHERE supersedes IS NOT NULL)')
     if conditions:

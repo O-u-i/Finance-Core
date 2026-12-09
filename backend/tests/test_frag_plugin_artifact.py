@@ -104,6 +104,58 @@ def test_private_reader_instances_are_isolated_and_invalid_reconfiguration_is_at
         assert json.loads(os.environ['FINANCE_CORE_PLUGIN_RECORDS_JSON']) == {WORKSPACE: [ENTRY, DRAFT]}
 
 
+def test_published_living_reader_uses_one_exact_get_and_checks_projection(monkeypatch, tmp_path):
+    from urllib.parse import quote
+    from test_living_package import complete, configure, ok
+    from test_v2 import client
+
+    with client(tmp_path) as scoped:
+        configure(scoped)
+        api, prefix = scoped.api, scoped.prefix
+        wid = prefix.rsplit('/', 1)[1]
+        day = '2026-08-31'
+        published = complete(scoped, day, '216.34')
+        account = next(item for item in ok(api.get(prefix + '/reader/catalog'))['items'] if item['label'] == 'wallet')
+        token = api.post('/api/v3/access-tokens', json={'name': 'Synthetic balance read', 'workspaceIds': [wid],
+            'scopes': ['ledger:read'], 'readGrant': {'mode': 'selected', 'itemIds': [account['id']]}}).json()['token']
+        record = f"published-living-balance:{account['id']}:{day}"
+        configured(monkeypatch, records={wid: [record]})
+        monkeypatch.setenv('FINANCE_CORE_PLUGIN_READ_TOKEN', token)
+        endpoint = f"{prefix}/reader/published-living-balances/{quote(account['id'], safe='')}?observedDate={day}"
+        seen, tamper = [], {}
+
+        def handle(request):
+            path = request.url.raw_path.decode()
+            assert request.method == 'GET'
+            seen.append(path)
+            response = api.get(path, headers={'Authorization': request.headers['authorization']})
+            if path == endpoint and tamper:
+                payload = response.json()
+                payload['data'].update(tamper)
+                return httpx.Response(200, json=payload)
+            return response
+
+        monkeypatch.setattr(adapter, '_client', lambda base, secret: httpx.Client(base_url=base,
+            headers={'Authorization': 'Bearer ' + secret}, transport=httpx.MockTransport(handle)))
+        assert adapter.list_scopes(wid)['scopes'][0]['records'] == [
+            {'id': record, 'label': 'wallet · Published Living balance · ' + day}]
+        assert endpoint not in seen
+        for wrong in ('2026-08-30', '2026-02-30'):
+            with pytest.raises(ValueError):
+                adapter.read_evidence(wid, [record[:-10] + wrong])
+        data = adapter.read_evidence(wid, [record])[0]
+        assert seen.count(endpoint) == 1
+        value = json.loads(data['text'].split('\n', 1)[1])
+        assert value['amount'] == '216.34' and value['currency'] == 'CNY'
+        assert value['publishedRecordId'] == published['id'] and data['revision'] == value['revision']
+        assert 'source' not in value and token not in data['text']
+        for change in ({'amount': 216.34}, {'observedDate': '2026-08-30'}, {'note': 'private'}, {'revision': '0' * 64}):
+            tamper.clear()
+            tamper.update(change)
+            with pytest.raises(adapter.FcUnavailable):
+                adapter.read_evidence(wid, [record])
+
+
 def monthly_fixture():
     return monthly_review("2025-03", [{"id": "private-entry", "date": "2025-03-01", "balancing_commodity_code": "CNY", "reversal_of": None}], [
         {"entry_id": "private-entry", "type": "asset", "subtype": "cash", "side": "debit", "units": "1.25",
@@ -186,6 +238,7 @@ def test_previous_protocol2_archive_is_unchanged():
     assert sha256((ROOT / "docs/release/finance-core-frag-plugin-v1.1.0.zip").read_bytes()) == "a96d5d2c4c8e4c8a7232db4be825925d37fb80052e74f6eab450744c62ccfacb"
     assert sha256((ROOT / "docs/release/finance-core-frag-plugin-v1.2.0.zip").read_bytes()) == "9d4f66b101183b19d5e50d807386c276cc77937517a6f7d59be813971ccd1ee6"
     assert sha256((ROOT / "docs/release/finance-core-frag-plugin-v1.4.0.zip").read_bytes()) == "f95049d6b411131b56612f0b40b3105f90e0cac7c528a0a01faa412fd3514ba3"
+    assert sha256((ROOT / "docs/release/finance-core-frag-plugin-v1.12.0.zip").read_bytes()) == "44beb0b0de95cc5fad3d5598bde29c3434295c8b95912116ca1b8671712c3886"
 
 
 def configured(monkeypatch: pytest.MonkeyPatch, *, records: dict | None = None) -> None:
@@ -195,7 +248,7 @@ def configured(monkeypatch: pytest.MonkeyPatch, *, records: dict | None = None) 
     monkeypatch.setenv("FINANCE_CORE_PLUGIN_RECORDS_JSON", json.dumps(records or {WORKSPACE: [ENTRY, DRAFT]}))
 
 
-def fake_fc(monkeypatch: pytest.MonkeyPatch, *, version: str = "3.12.0", available: bool = True, report: dict | None = None):
+def fake_fc(monkeypatch: pytest.MonkeyPatch, *, version: str = "3.13.0", available: bool = True, report: dict | None = None):
     seen: list[str] = []
 
     def handle(request: httpx.Request) -> httpx.Response:
@@ -258,11 +311,11 @@ def test_archive_integrity_and_exact_contract():
         manifest = json.loads(package.read("manifest.json"))
         assert manifest == expected_manifest()
         assert manifest["protocolVersion"] == 2
-        assert manifest["version"] == "1.12.0"
-        assert manifest["minHostVersion"] == "1.13.4"
+        assert manifest["version"] == "1.13.0"
+        assert manifest["minHostVersion"] == "1.15.1"
         assert manifest["name"] == "Finance Core"
         assert manifest["capabilities"] == ["evidence.read"]
-        assert manifest["fcApiVersion"] == "3.12.0"
+        assert manifest["fcApiVersion"] == "3.13.0"
     assert "synthetic-read-token" not in (SOURCE / "ui.js").read_text(encoding="utf-8")
     assert "FINANCE_CORE_PLUGIN_READ_TOKEN" not in (SOURCE / "ui.js").read_text(encoding="utf-8")
 

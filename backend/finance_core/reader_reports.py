@@ -4,7 +4,7 @@ import json
 
 from finance_core.contracts_v3 import ReaderGrant
 from finance_core.personal_finance_snapshot import PersonalFinanceSnapshot, dump
-from finance_core.schema_migration import CURRENT_SCHEMA, schema_version
+from finance_core.schema_migration import CURRENT_SCHEMA, fingerprint, schema_version
 from finance_core.debt_repayments import records as debt_records
 
 
@@ -63,6 +63,8 @@ def permits_path(grant, suffix, method):
         return False
     if suffix == '/reader/catalog' or suffix.startswith('/reader/items/'):
         return True  # Item membership is revalidated inside the read transaction.
+    if suffix.startswith('/reader/published-living-balances/'):
+        return grant['mode'] == 'selected' and suffix.removeprefix('/reader/published-living-balances/') in grant['itemIds']
     if suffix.startswith('/reader/portfolio-reviews/'):
         return grant['mode'] == 'selected' and 'portfolio-review:' + suffix.rsplit('/', 1)[-1] in grant['itemIds']
     for name in REPORTS:
@@ -70,6 +72,31 @@ def permits_path(grant, suffix, method):
             return (grant['mode'] == 'all' or (grant['mode'] == 'investment' and name != 'economic-evidence')
                     or (grant['mode'] == 'selected' and 'report:' + name in grant['itemIds']))
     return False
+
+
+def published_living_balance(connection, item_id, observed_date):
+    from finance_core.living_repository import read_records
+
+    if schema_version(connection) != 4:
+        raise ValueError('Published Living balances require ledger schema 4.')
+    account = next((row for row in PersonalFinanceSnapshot(connection).accounts()
+                    if row['segment'] == 'living' and item_key('account', row['id']) == item_id), None)
+    if account is None:
+        raise PermissionError('An explicitly selected Living account is required.')
+    records = read_records(connection, observed_date=observed_date)
+    if not records:
+        raise LookupError('No published Living balance for this account and date.')
+    if len(records) != 1:
+        raise ValueError('The selected date has inconsistent published revisions.')
+    record = records[0]
+    scope = next((row for row in record['scope'] if row['accountId'] == account['id']), None)
+    balance = next((row for row in record['balances'] if row['accountId'] == account['id']), None)
+    if scope is None or balance is None:
+        raise LookupError('No published Living balance for this account and date.')
+    evidence = {'accountItemId': item_id, 'label': account['name'], 'observedDate': observed_date,
+                'currency': scope['currency'], 'amount': balance['amount'],
+                'publishedRecordId': record['id'], 'publishedRevision': record['revision']}
+    return {**evidence, 'revision': fingerprint(evidence)}
 
 
 def item_evidence(ledger, grant, item_id):

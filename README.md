@@ -1,4 +1,4 @@
-# Finance Core 3.13.0
+# Finance Core 3.14.0
 
 A local-first workbench for investment accounting and household finances. Review balances in Overview, post entries in Investment, and record balances and plan cash flow in Living. Finance Core stores each Vault in local SQLite and uses exact decimal arithmetic. It runs without FRAG, model providers or external financial services.
 
@@ -290,7 +290,7 @@ docs/release/          Released OpenAPI contracts and pinned reader archives
 docs/architecture/     Architecture diagram and local viewer
 ```
 
-Ignored `.local-data/`, `.local-acceptance/`, `test/`, `private/` and `.tmp/` are not distributable source. Build output is `dist/v3.13.0/`.
+Ignored `.local-data/`, `.local-acceptance/`, `test/`, `private/` and `.tmp/` are not distributable source. Build output is `dist/v3.14.0/`.
 
 ## Data and access boundaries
 
@@ -315,9 +315,9 @@ Ignored `.local-data/`, `.local-acceptance/`, `test/`, `private/` and `.tmp/` ar
 
 In **Settings → Read-only connections → New connection**, choose one Vault and the items you want to share. Copy the access token for a local app such as Portfolio-Lab, or expand **FRAG configuration** to copy the matching VS Code configuration. You can reopen the details from **Settings → Issued access**. In VS Code, use **FRAG: Connect Finance Core**, check the connection and explicitly authorize the smaller evidence selection. Keep owner credentials in Finance Core.
 
-**FC 3.13.0 / API 3.12.0** pairs with official reader **1.12.0 / protocol 2**. Use a FRAG Host that supports that pairing. Overview, cash-flow plan history and Living record operations require an FC owner session.
+**FC 3.14.0 / API 3.13.0** pairs with official reader **1.13.0 / protocol 2**. The reader can access one exact published Living account balance on schema 4 with an explicit selected-account grant. Whole Living records, publishing, Overview and cash-flow plan history still require an FC owner session.
 
-[Reader access and authorization](docs/md/12-financial-reader-access.md) · [Plugin contract](docs/md/02-frag-finance-core-plugin.md) · [OpenAPI](docs/release/finance-core-v3.13.0-openapi.json)
+[Reader access and authorization](docs/md/12-financial-reader-access.md) · [Plugin contract](docs/md/02-frag-finance-core-plugin.md) · [OpenAPI](docs/release/finance-core-v3.14.0-openapi.json)
 
 FC also receives [owner-approved portfolio review summaries](docs/md/13-portfolio-review-exchange.md). A separate receipt read verifies delivery. FC calculates holdings and P&L from the approved accounts and dates for an individually authorized review.
 

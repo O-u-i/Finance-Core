@@ -1,4 +1,4 @@
-# Financial-read access · API 3.12.0
+# Financial-read access · API 3.13.0
 
 ## User flow
 
@@ -116,9 +116,23 @@ No notes, free-form sources/reasons, baseline evidence, or other-side Journal po
 
 Revision binds the exact emitted projection, not request time or the token. The official adapter validates allowlisted shapes, identity, membership references, decimal strings and revision before emitting the whole record. FRAG marks each selected financial item required; byte/token overflow refuses delivery instead of trimming it.
 
+### `GET /api/v3/workspaces/{workspaceId}/reader/published-living-balances/{itemId}?observedDate=YYYY-MM-DD`
+
+Returns one account's balance from the effective published Living revision for
+that exact date in a schema 4 Vault. Requires an owner session or an active
+**selected** grant containing the Living account's opaque catalog ID. The
+existing `all`, `living`, `investment` and legacy grants cannot call this
+route. Account selection here is the FC ceiling; a consumer can narrow it to
+one date. The successful response is not cacheable and contains only the
+account's opaque ID and label, observation date, recorded decimal-string
+amount and original currency, published record ID and version, and the
+projection's SHA-256 `revision`. A correction invalidates the old projection.
+A missing publication or account balance is `404`, never a draft, nearby
+date, calculation from postings or zero.
+
 ## Versions, storage and rollback
 
-FC product **3.13.0** / API **3.12.0** pairs with official reader **1.12.0 / protocol 2**. The current FRAG Host still pins reader **1.11.0** / API **3.11.0**. A matching Host update is required. The [reader artifact contract](02-frag-finance-core-plugin.md) records the exact archive hash.
+FC product **3.14.0** / API **3.13.0** pairs with official reader **1.13.0 / protocol 2** and the matching FRAG 1.15.1 build. The [reader artifact contract](02-frag-finance-core-plugin.md) records the exact archive hash.
 
 New financial Vaults use ledger schema **4**. Existing schema 3 Vaults can be read in place. Registry schema **1** adds the `access_token_read_grants` child table atomically when an owner explicitly creates the first dedicated token. Issued tokens belong to the Registry and stay outside Vault backups.
 
