@@ -1,6 +1,7 @@
 """Additive owner-session endpoints for record-based Living and Overview."""
 from datetime import date
 import json
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import Field
@@ -28,6 +29,7 @@ from finance_core.monthly_plans import (
 )
 from finance_core.personal_finance import investment_summary, month_end
 from finance_core.personal_finance_snapshot import RevisionConflict, dump
+from finance_core.plan_history_trend import version_trend
 from finance_core.schema_migration import schema_version
 
 
@@ -51,10 +53,16 @@ def version_metadata(row, latest):
             'status': 'current' if row['version'] == latest else 'archived'}
 
 
-def plan_versions(living):
+def plan_versions(living, month: str | None = None, currency: str | None = None,
+                  dimension: Literal['total', 'category', 'plan'] = 'total'):
     history = plan_history.history(living.connection)
     latest = history[-1]['version']
-    return {'currentVersion': latest, 'versions': [version_metadata(item, latest) for item in reversed(history)]}
+    result = {'currentVersion': latest, 'versions': [version_metadata(item, latest) for item in reversed(history)]}
+    if month is not None:
+        result['trend'] = version_trend(history, month, currency, dimension)
+    elif currency is not None or dimension != 'total':
+        raise ValueError('Choose a forecast month before filtering cash-flow plan history.')
+    return result
 
 
 def plan_version(living, version):
@@ -100,9 +108,12 @@ def create_living_router() -> APIRouter:
                        responses=STANDARD_ERROR_RESPONSES)
     extra = {'security': SESSION_SECURITY, 'x-fc-required-actor': 'owner-session'}
 
-    @router.get('/cf-plan-versions', response_model=DataResponse[PlanHistory], openapi_extra=extra)
-    def versions(request: Request):
-        return operation(request, plan_versions)
+    @router.get('/cf-plan-versions', response_model=DataResponse[PlanHistory], response_model_exclude_unset=True,
+                openapi_extra=extra)
+    def versions(request: Request, month: Month | None = Query(None),
+                 currency: str | None = Query(None, min_length=1, max_length=32),
+                 dimension: Literal['total', 'category', 'plan'] = Query('total')):
+        return operation(request, lambda living: plan_versions(living, month, currency, dimension))
 
     @router.get('/cf-plan-versions/{version}', response_model=DataResponse[PlanVersionDetail], openapi_extra=extra)
     def version_detail(version: int, request: Request):

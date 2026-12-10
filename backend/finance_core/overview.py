@@ -39,7 +39,7 @@ def balance_group(group: list, unresolved: int = 0) -> dict:
     }
 
 
-def total_assets(currency: str, balance: dict, assets: list, state: dict, end: date) -> dict:
+def asset_valuations(currency: str, assets: list, state: dict, end: date) -> dict:
     # Monthly valuations become eligible only at month end, never earlier in that month.
     observations = state.get('observations', [])
     replaced = {item['supersedes'] for item in observations if item.get('supersedes')}
@@ -56,12 +56,17 @@ def total_assets(currency: str, balance: dict, assets: list, state: dict, end: d
             continue
         known.append(quantize(decimal_mul(Decimal(current['amount']), Decimal(asset['ownershipShare'])), scale))
         months.append(current['month'])
-    amount = balance['knownSubtotal']
-    values = ([Decimal(amount)] if amount is not None else []) + known
-    balance_complete = balance['complete'] or (balance['accounts'] == 0 and balance['unresolvedAccounts'] == 0)
-    return {'knownSubtotal': canonical_decimal(decimal_sum(values)) if values else None,
-            'complete': balance_complete and not missing and bool(values),
+    return {'knownSubtotal': canonical_decimal(decimal_sum(known)) if known else None,
+            'complete': not missing and bool(known),
             'missingValuations': missing, 'valuationMonths': sorted(set(months))}
+
+
+def total_assets(balance: dict, valuations: dict) -> dict:
+    values = [Decimal(amount) for amount in (balance['knownSubtotal'], valuations['knownSubtotal'])
+              if amount is not None]
+    balance_complete = balance['complete'] or (balance['accounts'] == 0 and balance['unresolvedAccounts'] == 0)
+    return {**valuations, 'knownSubtotal': canonical_decimal(decimal_sum(values)) if values else None,
+            'complete': balance_complete and not valuations['missingValuations'] and bool(values)}
 
 
 def living_inputs(end: date, state: dict, balances: list[dict]) -> tuple:
@@ -184,7 +189,8 @@ def overview(start: date, end: date, state: dict, balances: list[dict], plans: l
         balance_accounts = [item for item in row['livingAccounts'] if item[0]['type'] == 'asset' and item[0]['id'] not in linked]
         balance = balance_group(balance_accounts, row['unresolvedEnded']['asset'])
         assets = [item for item in active_assets if item['currency'] == currency]
-        asset_total = total_assets(currency, balance, assets, state, end)
+        valuations = asset_valuations(currency, assets, state, end)
+        asset_total = total_assets(balance, valuations)
         living = row['livingRecords']
         living_max = max(living, key=lambda item: (Decimal(item[0]['amount']), balance_order(item[0]))) if living else None
         investment = row['investmentRecords']
@@ -222,7 +228,8 @@ def overview(start: date, end: date, state: dict, balances: list[dict], plans: l
             'plans': {'inflow': canonical_decimal(row['planInflow']), 'outflow': canonical_decimal(row['planOutflow']),
                       'net': canonical_decimal(decimal_sub(row['planInflow'], row['planOutflow'])), 'count': row['planCount'],
                       'previousChange': None},
-            'living': {'assets': groups['asset'], 'balance': balance, 'totalAssets': asset_total, 'liabilities': groups['liability'],
+            'living': {'assets': groups['asset'], 'balance': balance, 'totalAssets': asset_total,
+                       'assetValuations': valuations, 'liabilities': groups['liability'],
                        'assetStatistics': sample_statistics([Decimal(item[0]['amount']) for item in living if item[1]['type'] == 'asset']),
                        'liabilityStatistics': sample_statistics([Decimal(item[0]['amount']) for item in living if item[1]['type'] == 'liability']),
                        'largest': ({'name': living_max[1]['name'], 'date': living_max[0]['observedDate'],

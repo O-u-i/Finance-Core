@@ -28,9 +28,8 @@ const earlierGroup = (item, key) => {
   const pair = item.earlierLiving?.[key];
   return pair?.closing.knownSubtotal == null ? null : pair;
 };
-const missingValuationLabel = data => data.missingValuations > 0
-  ? `${data.missingValuations} ${data.missingValuations === 1 ? 'asset lacks' : 'assets lack'} a confirmed valuation at the cutoff`
-  : undefined;
+const dateRange = (opening, closing) => opening && closing && opening !== closing
+  ? `${opening} → ${closing}` : closing || opening || '';
 const statsOf = item => [
   { name: 'Living balances', key: 'livingAsset', tone: 'living', ...item.living.assetStatistics },
   { name: 'Living liabilities', key: 'livingLiability', tone: 'living', ...item.living.liabilityStatistics },
@@ -41,36 +40,30 @@ const formulaFor = (item, key, statistic) => item.movement ? ({
   Variance: 'Σ (adjacent balance change − mean change)² / (n − 1)',
 })[statistic] : item.formulas?.[key + statistic];
 
-function Summary({ label, tone, rows }) {
-  const formula = rows.map(row => `${row.currency}: ${row.formula || 'Formula unavailable'}`).join(' · ');
-  return <div className="overview-metric" data-tone={tone}><dt title={formula}>{label}<Help label={`${label} formula`}>{formula}</Help></dt>
+function Summary({ label, tone, rows, help }) {
+  return <div className="overview-metric" data-tone={tone}><dt>{label}{help && <Help label={label}>{help}</Help>}</dt>
     <dd>{rows.map(row => <div className="overview-metric-currency" key={row.currency}>
-      <div className="overview-metric-value" title={row.formula}><span className="overview-unit">{row.currency}</span><strong data-long={overviewAmount(row.amount).length > 18 || undefined}>{overviewAmount(row.amount)}</strong>
-        {row.partial && <span className="overview-partial" title={row.partialReason}
-          aria-label={row.partialReason ? `Partial. ${row.partialReason}` : undefined}>Partial</span>}</div>
-      {row.earlierDates && <small>Earlier observations · {row.earlierDates}</small>}
-      {row.detail && <small>{row.detail}</small>}
-      {row.hasChange && <small className="overview-delta" title={row.changeFormula}><span className="overview-delta-value">Δ&nbsp;<strong>{overviewAmount(row.change, true)}</strong></span>{' '}
-        <span className="overview-delta-basis">{(row.comparisonLabel || (tone === 'living' ? 'vs prior records' : 'last cash entry'))
+      <div className="overview-metric-value" title={row.amount != null && row.complete === false ? 'Known subtotal only' : undefined}><span className="overview-unit">{row.currency}</span><strong data-long={overviewAmount(row.amount).length > 18 || undefined}>{overviewAmount(row.amount)}</strong></div>
+      {row.comparisonLabel && <small className="overview-delta">
+        {row.showDelta && <><span className="overview-delta-value">Δ&nbsp;<strong>{overviewAmount(row.change, true)}</strong></span>{' '}</>}
+        <span className="overview-delta-basis">{row.comparisonLabel
           .split(/(\b\d{4}-\d{2}(?:-\d{2})?\b)/).map((part, index) =>
             index % 2 ? <time key={index} dateTime={part}>{part}</time> : part)}</span>
-        {row.comparisonSource && <span className="overview-delta-source">{row.comparisonSource}</span>}</small>}
-      {row.retained?.knownSubtotal != null && <small className="overview-retained">
-        <span>Earlier observations{!row.retained.complete && ' · Partial'}</span>
-        <span><strong>{overviewAmount(row.retained.knownSubtotal)}</strong> · {earlierBalanceDates(row.retained)}</span>
       </small>}
     </div>)}</dd></div>;
 }
 
 function AccountShares({ item }) {
   const [category, setCategory] = useState('');
-  const history = item.chartHistory || item.history;
+  const history = item.periodChartHistory || item.chartHistory || item.history;
   const earlier = earlierSeriesIds(history);
   const byCategory = new Map();
   for (const row of history?.series || []) {
     if (row.kind !== 'total') continue;
     const measure = row.category === 'living-balance' ? 'balance' : 'liabilities';
-    if (!byCategory.has(row.category) || earlier.has(row.id) === !!earlierGroup(item, measure)) {
+    const rangeSource = item.rangeLiving?.[measure]?.closingSource;
+    const useEarlier = rangeSource ? rangeSource === 'earlier' : !!earlierGroup(item, measure);
+    if (!byCategory.has(row.category) || earlier.has(row.id) === useEarlier) {
       byCategory.set(row.category, row);
     }
   }
@@ -98,7 +91,7 @@ function CurrencyCharts({ item, preview, forecast }) {
   const statisticName = { mean: 'Mean', sum: 'Sum', sampleVariance: 'Variance' }[statistic];
   return <section className="overview-currency-charts" aria-label={`Charts in ${currency}`}>
     <h2 className="overview-currency-heading">{currency}</h2><div className="overview-chart-grid">
-      <OverviewLineChart history={item.chartHistory || item.history} unit={currency} published={!!item.movement}/>
+      <OverviewLineChart history={item.periodChartHistory || item.chartHistory || item.history} unit={currency} published={!!item.movement}/>
       <AccountShares item={item}/>
       <OverviewBarChart title="Cash-flow plan" unit={currency} tone="living" rows={[
         { label: 'Inflow', amount: plans.inflow, formula: inflow, detail: plans.covered === false ? 'Plan history incomplete' : plans.count == null ? null : `${plans.count} scheduled occurrences` },
@@ -123,16 +116,19 @@ export function OverviewResults({ report, planPreview, selectedCurrency = 'all',
   const selected = (currencyCodes.includes(selectedCurrency) ? [selectedCurrency] : currencyCodes).map(currency => byCurrency.get(currency) ||
     { currency, living: { assets: {}, liabilities: {} }, plans: {}, investment: {}, movement: report.basis ? {} : null });
   const metrics = [
-    ['Living balance', 'living', 'livingBalance', item => ({ ...balanceOf(item.living), amount: balanceOf(item.living).knownSubtotal, change: balanceOf(item.living).lastChange, hasChange: true })],
-    ['Living assets', 'living', 'livingAssets', item => ({ ...item.living.totalAssets, amount: item.living.totalAssets?.knownSubtotal })],
-    ['Living liabilities', 'living', 'livingLiabilities', item => ({ ...item.living.liabilities, amount: item.living.liabilities.knownSubtotal, change: item.living.liabilities.lastChange, hasChange: true })],
-    ['Planned net', 'living', 'plannedNet', item => {
-      if (planPreview === undefined) return { amount: item.plans.net, detail: item.plans.covered === false ? 'Plan history incomplete' : '' };
-      return { amount: forecasts.get(item.currency)?.net,
-        detail: planPreview ? `CF plan v${planPreview.version} · Forecast` : 'Latest forecast unavailable',
-        formula: 'Scheduled CF inflow − scheduled CF outflow' };
-    }],
-    ['Investment cash', 'investment', 'investmentCash', item => ({ amount: item.investment.cashBalance, change: item.investment.lastCashChange, hasChange: true })],
+    ['Living balance', 'living', 'livingBalance', item => ({ ...balanceOf(item.living), amount: balanceOf(item.living).knownSubtotal, change: balanceOf(item.living).lastChange })],
+    ['Living assets', 'living', 'livingAssets', item => {
+      const valuations = item.living.assetValuations;
+      const period = report.basis === 'period';
+      return { amount: valuations?.knownSubtotal, complete: valuations?.complete,
+        showDelta: period && valuations != null, change: valuations?.delta,
+        comparisonLabel: valuations ? dateRange(period ? report.startDate : null, report.endDate) : '' };
+    }, 'Total of confirmed asset valuations, weighted by ownership share. Living balance is excluded.'],
+    ['Living liabilities', 'living', 'livingLiabilities', item => ({ ...item.living.liabilities, amount: item.living.liabilities.knownSubtotal, change: item.living.liabilities.lastChange })],
+    ['Planned net', 'living', 'plannedNet', item => ({ amount: planPreview === undefined ? item.plans.net : forecasts.get(item.currency)?.net,
+      comparisonLabel: dateRange(planPreview?.startDate, planPreview?.endDate) })],
+    ['Investment cash', 'investment', 'investmentCash', item => ({ amount: item.investment.cashBalance, change: item.investment.lastCashChange,
+      previousDate: item.investment.previousCashDate, lastDate: item.investment.lastCashDate })],
   ];
   return <>
     <div className="overview-period-line">
@@ -149,42 +145,39 @@ export function OverviewResults({ report, planPreview, selectedCurrency = 'all',
       <Galaxy className="overview-galaxy" aria-hidden="true" disableAnimation={paused}
         starSpeed={0.38} speed={0.8} rotationSpeed={0.018} intro={false} clickWarp={false} dpr={1}/>
       <dl className="overview-metrics" aria-label={`Summary in ${selected.map(item => item.currency).join(' and ')}`}>
-      {metrics.map(([label, tone, key, read]) => <Summary key={key} label={label} tone={tone} rows={selected.map(item => {
+      {metrics.map(([label, tone, key, read, help]) => <Summary key={key} label={label} tone={tone} help={help} rows={selected.map(item => {
         const data = read(item);
-        const name = ({livingBalance: 'balance', livingAssets: 'balance', livingLiabilities: 'liabilities', investmentCash: 'investmentCash'})[key];
+        if (key === 'plannedNet' || key === 'livingAssets') return { ...data, currency: item.currency };
+        const name = ({livingBalance: 'balance', livingLiabilities: 'liabilities', investmentCash: 'investmentCash'})[key];
+        if (report.basis === 'period') {
+          const boundary = key === 'investmentCash' ? item.rangeInvestmentCash : item.rangeLiving?.[name];
+          if (!boundary) return { currency: item.currency, amount: null };
+          if (key === 'investmentCash') return {
+            currency: item.currency, amount: boundary.closing, showDelta: true, change: boundary.delta,
+            comparisonLabel: dateRange(boundary.openingDate, boundary.closingDate),
+          };
+          const closingDate = boundary.closing.lastDate || boundary.closing.earliestDate;
+          const openingDate = boundary.opening.lastDate || boundary.opening.earliestDate;
+          return {
+            currency: item.currency, amount: boundary.closing.knownSubtotal,
+            complete: boundary.closing.complete, showDelta: true, change: boundary.delta,
+            comparisonLabel: dateRange(openingDate, closingDate),
+          };
+        }
         const earlier = earlierGroup(item, name);
-        const isAssets = key === 'livingAssets';
-        const group = isAssets ? item.earlierTotalAssets : earlier?.closing;
-        if (earlier && group) {
-          return { currency: item.currency, amount: group.knownSubtotal, partial: !group.complete,
-            partialReason: missingValuationLabel(group),
-            earlierDates: earlierBalanceDates(earlier.closing),
-            formula: isAssets ? item.formulas?.earlierLivingAssets : earlier.formula,
-            hasChange: !isAssets && earlier.delta != null, change: earlier.delta,
-            changeFormula: 'Closing per-account subtotal − opening per-account subtotal',
-            comparisonLabel: earlier.delta != null ? `from ${earlierBalanceDates(earlier.opening)}` : '' };
+        if (earlier) {
+          return { currency: item.currency, amount: earlier.closing.knownSubtotal, complete: earlier.closing.complete,
+            showDelta: earlier.delta != null, change: earlier.delta,
+            comparisonLabel: dateRange(earlier.delta != null ? earlierBalanceDates(earlier.opening) : null,
+              earlierBalanceDates(earlier.closing)) };
         }
         const measure = item.movement?.[name];
-        const mixed = measure?.delta == null ? item.earlierToPublished?.[name] : null;
-        const noPriorPublished = report.basis === 'record' && tone === 'living' && measure?.closing != null && !measure.startDate;
-        const dates = measure?.startDate && measure?.endDate
-          ? (name === 'investmentCash' && report.basis === 'record' && measure.startDate === measure.endDate
-            ? `Same-day entries · ${measure.endDate}` : `${measure.startDate} → ${measure.endDate}`)
-          : noPriorPublished ? 'No prior published record' : 'Comparison unavailable';
-        const showChange = data.hasChange && (item.movement ? !!measure : data.change != null);
-        return { ...data, hasChange: showChange, currency: item.currency, partial: data.complete === false && data.amount != null,
-          retained: isAssets ? null : item.retainedLiving?.[name]?.closing,
-          partialReason: missingValuationLabel(data),
-          formula: data.formula || item.formulas?.[key],
-          ...(mixed ? {
-            change: mixed.delta,
-            changeFormula: `Published ${overviewAmount(mixed.closing)} − earlier ${overviewAmount(mixed.opening.knownSubtotal)}`,
-            comparisonLabel: `${earlierBalanceDates(mixed.opening)} → ${mixed.endDate}`,
-            comparisonSource: 'Earlier → Published',
-          } : {
-            changeFormula: measure ? 'Closing balance − opening balance for comparable records' : item.formulas?.[key + 'Delta'],
-            comparisonLabel: measure ? `${measure.coverage === 'estimated' ? 'Estimated · ' : measure.coverage === 'scope-changed' ? 'Scope changed · ' : ''}${dates}` : data.comparisonLabel,
-          }) };
+        const mixed = item.earlierToPublished?.[name] || null;
+        const change = mixed?.delta ?? (item.movement && !measure ? null : data.change);
+        const comparisonLabel = mixed
+          ? dateRange(earlierBalanceDates(mixed.opening), mixed.endDate)
+          : dateRange(measure?.startDate ?? data.previousDate, measure?.endDate ?? data.lastDate);
+        return { ...data, currency: item.currency, showDelta: change != null, change, comparisonLabel };
       })}/>) }
       </dl>
     </div>
@@ -222,10 +215,11 @@ export function OverviewResults({ report, planPreview, selectedCurrency = 'all',
         ]}/>
         <dl className="overview-provenance"><div><dt>Living balance · {item.currency}</dt><dd>{balance.knownAccounts} / {balance.accounts} accounts recorded
           <small>Observed {earlier ? earlierBalanceDates(balance) : `${value(balance.earliestDate)} to ${value(balance.lastDate)}`} · recorded {recordedTime(balance.lastRecordedAt)}</small>
-          <small>{item.earlierToPublished?.balance ? 'Δ uses confirmed earlier balances as the opening.'
+          <small>{report.basis === 'period' ? 'The summary Δ subtracts the first in-range total from the last when both samples are complete.'
+            : item.earlierToPublished?.balance ? 'Δ uses confirmed earlier balances as the opening.'
             : item.movement && !earlier ? 'Δ compares complete published dates with matching account scope.'
               : 'Δ compares observed amounts for the same account set.'}</small></dd></div>
-          <div><dt>Living assets · {item.currency}</dt><dd>{(earlier ? item.formulas?.earlierLivingAssets : item.formulas?.livingAssets) || 'Formula unavailable'}<small>Monthly valuations: {assetTotal?.valuationMonths.join(', ') || 'None'} · {assetTotal?.missingValuations ?? 'Unknown'} missing.
+          <div><dt>Living balance + asset valuations · {item.currency}</dt><dd>{(earlier ? item.formulas?.earlierLivingAssets : item.formulas?.livingAssets) || 'Formula unavailable'}<small>Monthly valuations: {assetTotal?.valuationMonths.join(', ') || 'None'} · {assetTotal?.missingValuations ?? 'Unknown'} missing.
             Account scope and valuations use the selected cutoff. Only confirmed valuations count.</small></dd></div>
           <div><dt>Investment cash · {item.currency}</dt><dd>{item.movement ? 'As of' : 'Dated'} {value(item.investment.lastCashDate)}
             <small>Latest cash entry posted {recordedTime(item.investment.lastCashRecordedAt)}
@@ -265,7 +259,7 @@ export default function FinanceOverview({ fc }) {
     `/reports/overview?${new URLSearchParams(range)}`) : null, fc.data);
   const record = useLedgerRead(fc, canRead && completeRecords ?
     `/reports/overview-comparison?${new URLSearchParams({ from: today, to: today, basis: 'record' })}` : null, fc.data);
-  const plan = useLedgerRead(fc, canRead && completeRecords ? planPreviewPath(recordMode ? monthRange(initialMonth) : range) : null, fc.data);
+  const plan = useLedgerRead(fc, canRead && completeRecords ? planPreviewPath(monthRange(initialMonth)) : null, fc.data);
   const read = recordMode ? record : period;
   const loading = period.loading || record.loading || plan.loading;
   const currencyCodes = [...new Set([period, record, plan].flatMap(result => result.data?.currencies.map(item => item.currency) || []))].sort();

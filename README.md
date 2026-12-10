@@ -1,4 +1,4 @@
-# Finance Core 3.14.0
+# Finance Core 3.14.2
 
 A local-first workbench for investment accounting and household finances. Review balances in Overview, post entries in Investment, and record balances and plan cash flow in Living. Finance Core stores each Vault in local SQLite and uses exact decimal arithmetic. It runs without FRAG, model providers or external financial services.
 
@@ -113,32 +113,32 @@ A health response confirms that the API is reachable, not that financial records
 
 Choose **Record** to compare the latest complete Living records and most recent
 posted Investment cash entries. Choose **Period** to set a year, month or
-inclusive date range. Investment cash uses daily net movements in Period mode.
+inclusive date range. In Period, the Living balance and liability cards subtract
+the first in-range total from the last when both samples are complete, even if
+the accounts differ. Investment cash uses its first and last posted samples
+inside the range. The cards show the dates used for the comparison.
 Each currency has its own balances, plan, account history, shares and statistics.
 The account-history selector supports up to five lines with keyboard inspection.
 
-On schema 4, **Period** and **Record** show earlier per-account balances when a
-published record does not cover the measure. The Living balance and liability
-cards also show retained amounts and their observation dates beneath published
-amounts in both views. When the opening published record is missing, a complete
-set of confirmed earlier observations can supply the opening for `Δ` if the
-account scope matches. The cards show the dates and label this comparison
-**Earlier → Published**. **Account history** uses separate lines for the two
-sources. **Record** keeps the charts and disables the date controls while
-Currency remains available.
+**Account history** plots dated samples and uses separate lines for earlier
+observations and published Living records. **Period** limits those samples to
+the selected range. **Record** keeps the charts and disables the date controls
+while Currency remains available.
 
 In **Investment** or **Living**, select the up chevron at the bottom right to
 return to the header without leaving the current page. Select **Overview** there
 to switch views.
 
-Living assets include confirmed, ownership-weighted valuations without
-counting linked account balances twice. Without eligible valuations, the
-partial assets subtotal can equal Living balance. Separate currency totals,
-actual observation dates, estimated period boundaries, sample variance and
-missing inputs are visible in **Data & calculations**. Sharpe and
-Treynor require return, risk-free rate and benchmark observations.
-The asset register shows the latest saved valuation through the selected month
-with its original month and confirmation status.
+The **Living assets** card sums confirmed month-end valuations by ownership
+share and excludes Living balance. Hover over its **?** for the calculation.
+Separate currency totals, actual observation dates, estimated period boundaries,
+sample variance and missing inputs are visible in **Data & calculations**.
+Sharpe and Treynor require return, risk-free rate and benchmark observations.
+
+In **Living → Assets & liabilities**, use **Edit asset** for registry details or
+**Record valuation** and **Edit valuation** for month-end amounts. If an asset
+was marked disposed by mistake, choose **Details → Clear disposal → Confirm clear disposal**
+to reopen later months and keep existing valuations.
 
 ### Living and Investment reviews
 
@@ -150,7 +150,9 @@ from the confirmed plans, select **Confirm** to save all changes together.
 In schema 4 Vaults, confirmation creates one new plan version. Open
 **View version history** to review or restore an earlier plan. Restoring v2
 while v4 is current saves the v2 contents as v5. New plan versions become
-effective on the next Shanghai calendar day.
+effective on the next Shanghai calendar day. **Version trends** compares
+inflow, outflow and netflow across saved versions for one forecast month and
+currency.
 
 **Living → Monthly review** compares observed net asset changes, volatility and
 cash-flow plans in **Record** and **Period** views. Set both warning percentages
@@ -290,7 +292,7 @@ docs/release/          Released OpenAPI contracts and pinned reader archives
 docs/architecture/     Architecture diagram and local viewer
 ```
 
-Ignored `.local-data/`, `.local-acceptance/`, `test/`, `private/` and `.tmp/` are not distributable source. Build output is `dist/v3.14.0/`.
+Ignored `.local-data/`, `.local-acceptance/`, `test/`, `private/` and `.tmp/` are not distributable source. Build output is `dist/v3.14.2/`.
 
 ## Data and access boundaries
 
@@ -315,9 +317,9 @@ Ignored `.local-data/`, `.local-acceptance/`, `test/`, `private/` and `.tmp/` ar
 
 In **Settings → Read-only connections → New connection**, choose one Vault and the items you want to share. Copy the access token for a local app such as Portfolio-Lab, or expand **FRAG configuration** to copy the matching VS Code configuration. You can reopen the details from **Settings → Issued access**. In VS Code, use **FRAG: Connect Finance Core**, check the connection and explicitly authorize the smaller evidence selection. Keep owner credentials in Finance Core.
 
-**FC 3.14.0 / API 3.13.0** pairs with official reader **1.13.0 / protocol 2**. The reader can access one exact published Living account balance on schema 4 with an explicit selected-account grant. Whole Living records, publishing, Overview and cash-flow plan history still require an FC owner session.
+**FC 3.14.2 / API 3.13.0** pairs with official reader **1.13.0 / protocol 2**. The reader can access one exact published Living account balance on schema 4 with an explicit selected-account grant. Whole Living records, publishing, Overview and cash-flow plan history still require an FC owner session.
 
-[Reader access and authorization](docs/md/12-financial-reader-access.md) · [Plugin contract](docs/md/02-frag-finance-core-plugin.md) · [OpenAPI](docs/release/finance-core-v3.14.0-openapi.json)
+[Reader access and authorization](docs/md/12-financial-reader-access.md) · [Plugin contract](docs/md/02-frag-finance-core-plugin.md) · [OpenAPI](docs/release/finance-core-v3.14.2-openapi.json)
 
 FC also receives [owner-approved portfolio review summaries](docs/md/13-portfolio-review-exchange.md). A separate receipt read verifies delivery. FC calculates holdings and P&L from the approved accounts and dates for an individually authorized review.
 

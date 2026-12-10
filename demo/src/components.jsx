@@ -175,6 +175,7 @@ export function Select({ label, help, value, defaultValue, onChange, options = [
   const [localValue, setLocalValue] = useState(defaultValue ?? options[0]?.value ?? '');
   const actual = value ?? localValue;
   const [open, setOpen] = useState(false), [index, setIndex] = useState(0), [position, setPosition] = useState(null), [highlight, setHighlight] = useState(null);
+  const [initialHighlight, setInitialHighlight] = useState(false);
   const selected = options.findIndex((option) => option.value === actual);
   useEffect(() => {
     const form = native.current?.form;
@@ -210,6 +211,11 @@ export function Select({ label, help, value, defaultValue, onChange, options = [
     else if (bottom > menu.scrollTop + menu.clientHeight) menu.scrollTop = bottom - menu.clientHeight;
   }, [open, index, position, options.length]);
   useEffect(() => {
+    if (!open || !position || !initialHighlight) return undefined;
+    const frame = requestAnimationFrame(() => setInitialHighlight(false));
+    return () => cancelAnimationFrame(frame);
+  }, [open, position, initialHighlight]);
+  useEffect(() => {
     if (!open) return;
     list.current?.focus({ preventScroll: true });
     const close = (event) => { if (!root.current?.contains(event.target) && !list.current?.contains(event.target)) setOpen(false); };
@@ -243,8 +249,11 @@ export function Select({ label, help, value, defaultValue, onChange, options = [
   return <div className="field select-field" ref={root}>
     <label id={`${id}-label`} htmlFor={`${id}-native`}>{label}{help && <> <Help label={label}>{help}</Help></>}</label>
     <select ref={native} className="select-native" id={`${id}-native`} name={name} required={required} value={actual} disabled={disabled} onChange={(e) => { setLocalValue(e.target.value); onChange?.(e.target.value, options.find((option) => option.value === e.target.value)); }}>{options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select>
-    <div className="select-custom"><button type="button" ref={trigger} aria-labelledby={`${id}-label ${id}-value`} aria-haspopup="listbox" aria-expanded={open} aria-controls={open ? `${id}-list` : undefined} disabled={disabled || !options.length} onClick={() => { setIndex(Math.max(0, selected)); setOpen(!open); }} onKeyDown={(event) => { if (['ArrowDown', 'ArrowUp'].includes(event.key)) { event.preventDefault(); setIndex(Math.max(0, selected)); setOpen(true); } }}><span id={`${id}-value`}>{options[selected]?.label || 'Select an option'}</span><svg className={open ? 'select-chevron open' : 'select-chevron'} viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.6"/></svg></button>
-    {open && position && createPortal(<ul ref={list} id={`${id}-list`} style={position} className="select-menu glide-menu" role="listbox" tabIndex={0} aria-labelledby={`${id}-label`} aria-activedescendant={`${id}-${index}`} onKeyDown={keyDown} onBlur={(event) => { if (!root.current?.contains(event.relatedTarget) && !list.current?.contains(event.relatedTarget)) setOpen(false); }}><li className="select-highlight" aria-hidden="true" role="presentation" style={highlight || { opacity: 0 }}/>{options.map((option, i) => <li data-index={i} id={`${id}-${i}`} key={option.value} role="option" aria-selected={actual === option.value} onPointerMove={() => setIndex(i)} onClick={() => choose(i)}><span>{option.label}</span><span className="option-meta">{showTags && option.tag && <small>{option.tag}</small>}{actual === option.value && <span aria-hidden="true">✓</span>}</span></li>)}</ul>, root.current?.closest('dialog[open]') || document.body)}
+    <div className="select-custom"><button type="button" ref={trigger} aria-labelledby={`${id}-label ${id}-value`} aria-haspopup="listbox" aria-expanded={open} aria-controls={open ? `${id}-list` : undefined} disabled={disabled || !options.length} onClick={() => {
+      if (open) { setOpen(false); return; }
+      setInitialHighlight(true); setIndex(Math.max(0, selected)); setOpen(true);
+    }} onKeyDown={(event) => { if (['ArrowDown', 'ArrowUp'].includes(event.key)) { event.preventDefault(); setInitialHighlight(true); setIndex(Math.max(0, selected)); setOpen(true); } }}><span id={`${id}-value`}>{options[selected]?.label || 'Select an option'}</span><svg className={open ? 'select-chevron open' : 'select-chevron'} viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.6"/></svg></button>
+    {open && position && createPortal(<ul ref={list} id={`${id}-list`} style={position} className={`select-menu glide-menu${initialHighlight ? ' glide-menu-initializing' : ''}`} role="listbox" tabIndex={0} aria-labelledby={`${id}-label`} aria-activedescendant={`${id}-${index}`} onKeyDown={keyDown} onBlur={(event) => { if (!root.current?.contains(event.relatedTarget) && !list.current?.contains(event.relatedTarget)) setOpen(false); }}><li className="select-highlight" aria-hidden="true" role="presentation" style={highlight || { opacity: 0 }}/>{options.map((option, i) => <li data-index={i} id={`${id}-${i}`} key={option.value} role="option" aria-selected={actual === option.value} onPointerMove={() => setIndex(i)} onClick={() => choose(i)}><span>{option.label}</span><span className="option-meta">{showTags && option.tag && <small>{option.tag}</small>}{actual === option.value && <span aria-hidden="true">✓</span>}</span></li>)}</ul>, root.current?.closest('dialog[open]') || document.body)}
     </div>
   </div>;
 }

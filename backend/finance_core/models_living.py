@@ -7,7 +7,7 @@ from pydantic import BeforeValidator, Field, field_validator, model_validator
 
 from finance_core.models_personal import (
     CurrencySummary, FinanceIssue, Money, Month, ObservedDate, OverviewAssetTotal, OverviewBalance, OverviewHistory,
-    OverviewInvestment, OverviewLiving, OverviewPerformance, OverviewStatistics, PersonalModel, money,
+    OverviewInvestment, OverviewLiving, OverviewPerformance, OverviewSeries, OverviewStatistics, PersonalModel, money,
 )
 from finance_core.models_v2 import MonthlyPlanV2
 
@@ -39,9 +39,32 @@ class PlanVersionDetail(PlanVersion):
     plans: list[MonthlyPlanV2]
 
 
+class PlanVersionTrendPoint(PersonalModel):
+    version: Version
+    effective_date: ObservedDate = Field(alias='effectiveDate')
+
+
+class PlanVersionTrendSeries(PersonalModel):
+    id: str
+    name: str
+    inflow: list[Money | None]
+    outflow: list[Money | None]
+    net: list[Money | None]
+
+
+class PlanVersionTrend(PersonalModel):
+    month: Month
+    currencies: list[str]
+    currency: str | None
+    dimension: Literal['total', 'category', 'plan']
+    versions: list[PlanVersionTrendPoint]
+    series: list[PlanVersionTrendSeries]
+
+
 class PlanHistory(PersonalModel):
     current_version: Version = Field(alias='currentVersion')
     versions: list[PlanVersion]
+    trend: PlanVersionTrend | None = None
 
 
 class RestorePlan(PersonalModel):
@@ -292,6 +315,20 @@ class EarlierLiving(PersonalModel):
     liabilities: EarlierBalance | None = None
 
 
+class RangeLivingMeasure(PersonalModel):
+    opening: OverviewBalance
+    closing: OverviewBalance
+    delta: Money | None
+    formula: str
+    opening_source: Literal['earlier', 'published'] = Field(alias='openingSource')
+    closing_source: Literal['earlier', 'published'] = Field(alias='closingSource')
+
+
+class RangeLiving(PersonalModel):
+    balance: RangeLivingMeasure | None = None
+    liabilities: RangeLivingMeasure | None = None
+
+
 class LivingReviewCurrency(PersonalModel):
     currency: str
     balance: Movement
@@ -332,8 +369,31 @@ class OverviewMovements(PersonalModel):
     investment_cash: Movement = Field(alias='investmentCash')
 
 
+class ComparisonSeries(OverviewSeries):
+    sampled: list[bool] | None = None
+
+
 class ComparisonHistory(OverviewHistory):
+    basis: Literal['last-observed-living-and-posted-investment-cash', 'period-discrete-samples']
+    series: list[ComparisonSeries]
     record_labels: list[str] | None = Field(default=None, alias='recordLabels')
+
+
+class OverviewRangeCash(PersonalModel):
+    opening_date: ObservedDate = Field(alias='openingDate')
+    closing_date: ObservedDate = Field(alias='closingDate')
+    opening: Money
+    closing: Money
+    delta: Money
+
+
+class OverviewRangeAssets(PersonalModel):
+    opening_date: ObservedDate = Field(alias='openingDate')
+    closing_date: ObservedDate = Field(alias='closingDate')
+    opening: OverviewAssetTotal
+    closing: OverviewAssetTotal
+    delta: Money | None
+    formula: str
 
 
 class CompatibleChartHistory(ComparisonHistory):
@@ -352,11 +412,15 @@ class ComparisonCurrency(PersonalModel):
     formulas: dict[str, str]
     history: ComparisonHistory
     chart_history: CompatibleChartHistory | None = Field(default=None, alias='chartHistory')
+    period_chart_history: CompatibleChartHistory | None = Field(default=None, alias='periodChartHistory')
     living: OverviewLiving
     investment: OverviewInvestment
     plans: PlanWindow
     movement: OverviewMovements
     earlier_living: EarlierLiving | None = Field(default=None, alias='earlierLiving')
+    range_living: RangeLiving | None = Field(default=None, alias='rangeLiving')
+    range_investment_cash: OverviewRangeCash | None = Field(default=None, alias='rangeInvestmentCash')
+    range_total_assets: OverviewRangeAssets | None = Field(default=None, alias='rangeTotalAssets')
     retained_living: EarlierLiving | None = Field(default=None, alias='retainedLiving')
     earlier_to_published: dict[Literal['balance', 'liabilities'], EarlierToPublished] | None = Field(default=None, alias='earlierToPublished')
     earlier_total_assets: OverviewAssetTotal | None = Field(default=None, alias='earlierTotalAssets')

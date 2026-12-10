@@ -56,10 +56,24 @@ function ValuationForm({ fc, asset, month, current, save }) {
     <div className="actions"><label className="balance-confirmation"><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)}/> I confirm this value at {month} month end, not today’s value.</label><Button type="submit" primary disabled={!confirmed}>{fc.busy ? 'Saving…' : 'Save valuation'}</Button></div></fieldset></form>;
 }
 
+export function AssetEditForm({ fc, asset, save, onSaved }) {
+  return <ResourceForm fc={fc} initial={{ name: asset.name, assetType: asset.assetType, note: asset.note || '' }}
+    fields={[[ 'name', 'Asset name' ], [ 'assetType', 'Asset type' ], [ 'note', 'Registry note', 'textarea' ]]}
+    submitLabel="Save asset"
+    onSave={async values => {
+      const result = await save(`/non-financial-assets/${encodeURIComponent(asset.id)}`, {
+        method: 'PUT', body: { ...asset, ...values },
+      }, 'Asset details saved.');
+      if (result) onSaved();
+      return result;
+    }}/>
+}
+
 function AssetCard({ fc, asset, month }) {
   const savedValuation = activeObservations(fc, 'valuation', asset.id)
     .filter(item => item.month <= month).sort((left, right) => right.month.localeCompare(left.month))[0];
   const current = savedValuation?.month === month ? savedValuation : null;
+  const afterDisposal = !!asset.disposedMonth && month > asset.disposedMonth;
   const valuationStatus = savedValuation ? (savedValuation.confirmed ? 'Confirmed' : 'Pending') : 'No valuation';
   const [feedback, setFeedback] = useState(null), [layer, setLayer] = useState('');
   const owner = fc.data.parties?.find(party => party.id === asset.ownerPartyId)?.name || 'Unknown beneficiary';
@@ -74,22 +88,33 @@ function AssetCard({ fc, asset, month }) {
     if (result) setFeedback({ text: message });
     return result;
   };
-  return <><RecordRow className="asset-record" title={asset.name} meta={<>{asset.assetType} · {savedValuation ? `${current ? 'Valuation' : 'Last valuation'} ${savedValuation.month}` : month}{asset.disposedMonth && <span> · Disposed {asset.disposedMonth}</span>}</>}
+  return <><RecordRow className="asset-record" title={asset.name} meta={<>{asset.assetType} · {savedValuation ? `${current ? 'Valuation' : 'Last valuation'} ${savedValuation.month}` : month}{asset.disposedMonth && <span> · Last included month {asset.disposedMonth}</span>}</>}
     amount={savedValuation?.amount ?? 'Unknown'} currency={asset.currency}
-    status={<Status state={asset.disposedMonth ? 'error' : savedValuation?.confirmed ? 'success' : 'warning'}>{asset.disposedMonth ? 'Disposed' : valuationStatus}</Status>}
-    actions={<><Button disabled={fc.busy} onClick={() => setLayer('details')}>Details</Button>{(!asset.disposedMonth || month <= asset.disposedMonth) && <Button disabled={fc.busy || fc.readonly} onClick={() => setLayer('valuation')}>{current ? 'Edit valuation' : 'Record valuation'}</Button>}</>}/>
+    status={<Status state={afterDisposal ? 'neutral' : savedValuation?.confirmed ? 'success' : 'warning'}>{afterDisposal ? 'Disposed' : valuationStatus}</Status>}
+    actions={<><Button disabled={fc.busy} onClick={() => setLayer('details')}>Details</Button>
+      <Button disabled={fc.busy || fc.readonly} onClick={() => { setFeedback(null); setLayer('edit'); }}>Edit asset</Button>
+      {!afterDisposal && <Button disabled={fc.busy || fc.readonly} onClick={() => { setFeedback(null); setLayer('valuation'); }}>{current ? 'Edit valuation' : 'Record valuation'}</Button>}</>}/>
     {layer === 'details' && <Dialog title={asset.name} onClose={closeLayer}><div className="detail-context"><Status>Read only</Status></div>
       <dl className="record-details"><dt>Asset type</dt><dd>{asset.assetType}</dd><dt>Purchase date</dt><dd>{asset.purchasedDate}</dd><dt>Purchase cost</dt><dd>{asset.purchaseCost} {asset.currency}</dd><dt>Beneficiary</dt><dd>{owner}</dd><dt>Ownership share</dt><dd>{asset.ownershipShare}</dd>
         {!current && <><dt>Valuation · {month}</dt><dd>No saved valuation</dd></>}
         {savedValuation && <><dt>Saved valuation · {savedValuation.month}</dt><dd>{savedValuation.amount} {asset.currency} · {valuationStatus}</dd>
           <dt>Source</dt><dd>{savedValuation.source}</dd>{savedValuation.note && <><dt>Valuation note</dt><dd className="note-text">{savedValuation.note}</dd></>}</>}
-        {asset.disposedMonth && <><dt>Disposal recorded</dt><dd>{asset.disposedMonth}</dd></>}
+        {asset.disposedMonth && <><dt>Last included month</dt><dd>{asset.disposedMonth}</dd></>}
       </dl>{asset.note && <div className="saved-note"><h3>Note</h3><p className="note-text">{asset.note}</p></div>}
-      {!asset.disposedMonth && <Button disabled={fc.busy || fc.readonly} onClick={() => setLayer('disposal')}>Record disposal</Button>}
+      {asset.disposedMonth ? <>
+        <p>Valuations can be recorded or corrected through {asset.disposedMonth}. If the disposal was recorded by mistake, clear it to resume valuations in later months.</p>
+        <Button disabled={fc.busy || fc.readonly} onClick={() => { setFeedback(null); setLayer('clear-disposal'); }}>Clear disposal</Button>
+      </> : <Button disabled={fc.busy || fc.readonly} onClick={() => setLayer('disposal')}>Record disposal</Button>}
     </Dialog>}
     {layer === 'valuation' && <Dialog title={`Valuation · ${asset.name}`} onClose={closeLayer} dismissible={!fc.busy}>
-      <p className="detail-context">{month} · {asset.currency} · Value at month end</p><ValuationForm key={`${month}/${current?.id || ''}`} fc={fc} asset={asset} month={month} current={current} save={save}/>
+      <p className="detail-context">{month} · {asset.currency} · Value at month end</p>
+      <p>Overview uses this value when the selected date reaches the end of this month.</p>
+      <ValuationForm key={`${month}/${current?.id || ''}`} fc={fc} asset={asset} month={month} current={current} save={save}/>
       {feedback && <p className={`notice ${feedback.error ? 'error' : 'success'}`} role={feedback.error ? 'alert' : 'status'}>{feedback.text}</p>}
+    </Dialog>}
+    {layer === 'edit' && <Dialog title={`Edit asset · ${asset.name}`} onClose={closeLayer} dismissible={!fc.busy}>
+      <AssetEditForm fc={fc} asset={asset} save={save} onSaved={() => setLayer('')}/>
+      {feedback?.error && <p className="notice error" role="alert">{feedback.text}</p>}
     </Dialog>}
     {layer === 'disposal' && <Dialog title={`Record disposal · ${asset.name}`} onClose={closeLayer} dismissible={!fc.busy}>
       <p>This records the last month included in the asset register, not a deletion or a cash receipt. Its valuation for that month is still needed; later months exclude it.</p>
@@ -100,6 +125,18 @@ function AssetCard({ fc, asset, month }) {
       }}><fieldset disabled={fc.busy || fc.readonly}><Field label="Last included month"><input name="disposedMonth" type="month" min={asset.purchasedDate.slice(0, 7)} defaultValue={month} required/></Field>
         <div className="actions"><Button type="submit" primary>Save disposal</Button><Button type="button" onClick={closeLayer}>Cancel</Button></div>
       </fieldset></form>{feedback?.error && <p className="notice error" role="alert">{feedback.text}</p>}
+    </Dialog>}
+    {layer === 'clear-disposal' && <Dialog title={`Clear disposal · ${asset.name}`} onClose={closeLayer} dismissible={!fc.busy}>
+      <p>Clear the last included month ({asset.disposedMonth}) so this asset is eligible for later valuations. Existing valuations are kept. Previously closed reports may need review.</p>
+      <div className="actions">
+        <Button disabled={fc.busy} onClick={() => setLayer('details')}>Cancel</Button>
+        <Button primary disabled={fc.busy || fc.readonly} onClick={async () => {
+          const result = await save(`/non-financial-assets/${encodeURIComponent(asset.id)}`,
+            { method: 'PUT', body: { ...asset, disposedMonth: null } }, 'Disposal cleared. You can record later valuations.');
+          if (result) setLayer('');
+        }}>Confirm clear disposal</Button>
+      </div>
+      {feedback?.error && <p className="notice error" role="alert">{feedback.text}</p>}
     </Dialog>}
   </>;
 }

@@ -1,6 +1,6 @@
 [project]
 name = "finance-core"
-version = "3.14.0"
+version = "3.14.2"
 description = "Local-first deterministic finance domain and data API"
 license = "MIT"
 license-files = ["LICENSE"]

@@ -137,11 +137,14 @@ def test_total_assets_add_owned_valuations_without_linked_account_double_count_o
     assert usd['living']['balance']['knownSubtotal'] == '15'
     assert usd['living']['totalAssets'] == {'knownSubtotal': '125', 'complete': True,
                                             'missingValuations': 0, 'valuationMonths': ['2026-01']}
+    assert usd['living']['assetValuations']['knownSubtotal'] == '110'
     assert usd['formulas']['livingAssets'] == 'living + Bicycle valuation × ownership share + Property valuation × ownership share'
     assert all(item['name'] != linked['name'] for item in usd['history']['series'])
     state['observations'][2]['confirmed'] = False
     usd = overview(date(2026, 2, 1), date(2026, 2, 15), state, records, plans)['currencies'][1]
     assert usd['living']['totalAssets']['knownSubtotal'] == '25'
+    assert usd['living']['assetValuations']['knownSubtotal'] == '10'
+    assert not usd['living']['assetValuations']['complete']
     assert usd['living']['totalAssets']['missingValuations'] == 1
     assert not usd['living']['totalAssets']['complete']
     assert '400' not in usd['formulas']['livingAssets']

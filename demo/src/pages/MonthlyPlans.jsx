@@ -6,6 +6,7 @@ import { orderedRecords } from '../records.js';
 import { Button, Dialog, DialogError, Field, Help, ListControls, MonthPicker, Panel, Select, Table } from '../components.jsx';
 import { useLedgerRead } from '../state.jsx';
 import LivingUpgradeNotice from '../LivingUpgradeNotice.jsx';
+import PlanVersionHistoryCharts from './PlanVersionHistoryCharts.jsx';
 
 const draftScope = 'cf-plan-update', editorScope = 'cf-plan-editor';
 const cashFlowLabel = kind => kind === 'income' ? 'CF inflow' : 'CF outflow';
@@ -130,8 +131,10 @@ function CategoryTotals({ report, effective, plans }) {
 function PlanHistory({ fc, history, updating }) {
   const [selected, setSelected] = useState(null);
   const read = useLedgerRead(fc, selected ? `/cf-plan-versions/${selected.version}` : null);
+  const forecastMonth = selectedRecordedMonth(fc.route);
   if (!history) return null;
   return <Panel sectionKey="version-history" title="Plan version history" description={`Restoring an earlier plan appends v${history.currentVersion + 1}. Previous versions stay archived and their scheduled history is retained.`}>
+    <PlanVersionHistoryCharts fc={fc} month={forecastMonth}/>
     <Table controls={false} caption="Cash-flow plan versions" rows={history.versions} rowKey="version" columns={[
       ['version', 'Version', row => `v${row.version}`], ['effectiveDate', 'Effective date'],
       ['status', 'Status', row => row.status === 'current' ? 'Current' : 'Archived'],

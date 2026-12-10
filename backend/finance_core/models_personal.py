@@ -422,10 +422,15 @@ class OverviewAssetTotal(PersonalModel):
     valuation_months: list[Month] = Field(alias='valuationMonths')
 
 
+class OverviewAssetValuations(OverviewAssetTotal):
+    delta: Money | None = None
+
+
 class OverviewLiving(PersonalModel):
     assets: OverviewBalance
     balance: OverviewBalance | None = None
     total_assets: OverviewAssetTotal | None = Field(default=None, alias='totalAssets')
+    asset_valuations: OverviewAssetValuations | None = Field(default=None, alias='assetValuations')
     liabilities: OverviewBalance
     asset_statistics: OverviewStatistics = Field(alias='assetStatistics')
     liability_statistics: OverviewStatistics = Field(alias='liabilityStatistics')

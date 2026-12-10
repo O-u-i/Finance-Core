@@ -294,6 +294,7 @@ test('Overview shows separate currencies, backend statistics and only the larges
     living:{assets:{...emptyGroup,knownSubtotal:'99.13'},
       balance:{...emptyGroup,knownSubtotal:'0.13',knownAccounts:1,accounts:1,lastDate:'2026-09-14',lastRecordedAt:'2026-09-14T03:20:00Z'},liabilities:emptyGroup,assetStatistics:stats,liabilityStatistics:stats,
       totalAssets:{knownSubtotal:'20.13',complete:true,missingValuations:0,valuationMonths:['2026-08']},
+      assetValuations:{knownSubtotal:'20',complete:true,missingValuations:0,valuationMonths:['2026-08']},
       largest:{name:'Synthetic Living maximum',date:'2026-09-14',amount:'0.13',type:'asset'}},
     investment:{cashBalance:'9007199254740993.12',lastCashDate:null,previousCashDate:null,lastCashChange:null,statistics:stats,
       largest:{name:'Synthetic Investment maximum',date:'2026-09-12',amount:'0.30'}},
@@ -307,18 +308,22 @@ test('Overview shows separate currencies, backend statistics and only the larges
   assert.equal((html.match(/<figure class="overview-chart/g) || []).length, 4);
   assert.equal((html.match(/class="overview-metric"/g) || []).length, 5);
   assert.equal((html.match(/class="overview-chart-row"/g) || []).length, 7);
-  assert.match(html,/Living balance/); assert.match(html,/20.13/);
+  assert.match(html,/Living balance/);
   assert.doesNotMatch(html,/99\.13/); // The legacy account-only assets field is not the Living balance readout.
   assert.match(html,/title="Wallet \+ Savings"/);
   assert.match(html,/data-tone="living"/); assert.match(html,/data-tone="investment"/);
   assert.match(html,/100%/); assert.match(html,/Choose up to 5 lines/);
-  assert.match(html,/overview-partial/);
+  const starfieldSummary = html.match(/<dl class="overview-metrics".*?<\/dl>/s)?.[0] || '';
+  assert.match(starfieldSummary, /Living assets.*Living balance is excluded\..*<strong>20<\/strong>/s);
+  assert.doesNotMatch(starfieldSummary, /20\.13/);
+  assert.doesNotMatch(starfieldSummary,/overview-partial|Earlier observations|Opening sample|Selected samples|Change unavailable/);
   assert.match(html,/Sharpe ratio/); assert.match(html,/Unknown/);
   assert.match(html,/<details class="overview-readouts"><summary>Data &amp; calculations/);
   assert.ok(html.indexOf('2026-09-14 11:20:00 UTC+8') > html.indexOf('<details'));
   assert.doesNotMatch(html,/Show more records|Journal postings|Record mix/);
   report.currencies[0].living.balance.lastChange = '0.03';
-  assert.match(render(OverviewResults, {report}), /class="overview-delta-value">Δ\u00a0<strong>\+0\.03<\/strong><\/span> <span class="overview-delta-basis">vs prior records/);
+  report.currencies[0].living.balance.previousDate = '2026-09-05';
+  assert.match(render(OverviewResults, {report}), /class="overview-delta-value">Δ\u00a0<strong>\+0\.03<\/strong><\/span> <span class="overview-delta-basis"><time dateTime="2026-09-05">2026-09-05<\/time> → <time dateTime="2026-09-14">2026-09-14<\/time><\/span>/);
   report.currencies.push({...report.currencies[0],currency:'USD',investment:{cashBalance:'24',statistics:stats}});
   const all = render(OverviewResults,{report,selectedCurrency:'all'});
   assert.match(all,/Summary in CNY and USD/);
@@ -342,20 +347,53 @@ test('Overview shows separate currencies, backend statistics and only the larges
     {id:'living-balance:total',name:'Living balance',kind:'total',segment:'living',category:'living-balance',formula:'Earlier wallet',points:['12.25','15.75']},
     {id:'living:earlier',name:'Earlier wallet',kind:'account',segment:'living',category:'living-balance',formula:'Earlier wallet',points:['12.25','15.75'],sharePercent:'100'},
   ] };
+  const periodPair = { opening: { ...earlier.opening, earliestDate: '2026-08-31', lastDate: '2026-08-31' },
+    closing: earlier.closing, delta: '3.5', formula: 'Wallet + Savings',
+    openingSource: 'earlier', closingSource: 'earlier' };
+  const periodChartHistory = { ...chartHistory, basis: 'period-discrete-samples' };
   for (const basis of ['record', 'period']) {
     const legacy = render(OverviewResults, { report: { ...report, basis, currencies: [{
-      ...report.currencies[0], chartHistory, earlierLiving: { balance:earlier },
-      earlierTotalAssets: { knownSubtotal:'65.75', complete:true, missingValuations:0, valuationMonths:['2026-08'] },
+      ...report.currencies[0], chartHistory, living: { ...report.currencies[0].living,
+        assetValuations: { knownSubtotal: '50', complete: true, delta: basis === 'period' ? '5' : null } },
+      ...(basis === 'period' ? {
+        periodChartHistory, rangeLiving: { balance: periodPair },
+        rangeTotalAssets: { openingDate: '2026-08-31', closingDate: '2026-09-14',
+          opening: { knownSubtotal:'65.75', complete:true, missingValuations:0, valuationMonths:['2026-08'] },
+          closing: { knownSubtotal:'65.75', complete:true, missingValuations:0, valuationMonths:['2026-08'] }, delta: '0' },
+      } : { earlierLiving: { balance:earlier },
+        earlierTotalAssets: { knownSubtotal:'65.75', complete:true, missingValuations:0, valuationMonths:['2026-08'] } }),
     }] } });
     assert.match(legacy, /15\.75/);
-    assert.match(legacy, /65\.75/);
-    assert.match(legacy, /Earlier observations · 2026-09-14/);
-    assert.match(legacy, /\+3\.5<\/strong><\/span> <span class="overview-delta-basis">from <time dateTime="2026-08">2026-08<\/time> month-end/);
+    const metricSurface = legacy.match(/<dl class="overview-metrics".*?<\/dl>/s)?.[0] || '';
+    assert.match(metricSurface, /Living assets.*<strong>50<\/strong>/s);
+    assert.doesNotMatch(metricSurface, /65\.75/);
+    assert.doesNotMatch(metricSurface, /Earlier observations|Published record|Opening sample|Selected samples|Change unavailable|Partial/);
+    if (basis === 'record') {
+      assert.match(legacy, /\+3\.5<\/strong><\/span> <span class="overview-delta-basis"><time dateTime="2026-08">2026-08<\/time> month-end → <time dateTime="2026-09-14">2026-09-14<\/time><\/span>/);
+    } else {
+      assert.match(legacy, /\+3\.5<\/strong><\/span> <span class="overview-delta-basis"><time dateTime="2026-08-31">2026-08-31<\/time> → <time dateTime="2026-09-14">2026-09-14<\/time><\/span>/);
+      assert.match(metricSurface, /Δ\u00a0<strong>\+5<\/strong><\/span> <span class="overview-delta-basis"><time dateTime="2026-09-01">2026-09-01<\/time> → <time dateTime="2026-09-30">2026-09-30<\/time>/);
+    }
     assert.match(legacy, /Account history formulas: Living balance = Earlier wallet/);
     assert.match(legacy, /Earlier wallet: 100 %/);
     assert.match(legacy, /<polyline/);
   }
   const primary = report.currencies[0];
+  const changedScope = {
+    opening: { ...emptyGroup, knownSubtotal:'5000', complete:true, earliestDate:'2026-11-01', lastDate:'2026-11-01' },
+    closing: { ...emptyGroup, knownSubtotal:'3100.25', complete:true, earliestDate:'2026-12-05', lastDate:'2026-12-05' },
+    delta:'-1899.75', formula:'Successor wallet', openingSource:'earlier', closingSource:'published',
+  };
+  const changedScopeDelta = render(OverviewResults, { report: { ...report, basis:'period', startDate:'2026-10-31', endDate:'2026-12-05',
+    currencies:[{ ...primary, rangeLiving:{ balance:changedScope } }] } });
+  const changedScopeBalance = changedScopeDelta.match(/<div class="overview-metric" data-tone="living"><dt[^>]*>Living balance.*?<\/div><\/dd><\/div>/s)?.[0] || '';
+  assert.match(changedScopeBalance, /3,100\.25/);
+  assert.match(changedScopeBalance, /class="overview-delta-value">Δ\u00a0<strong>-1,899\.75<\/strong><\/span> <span class="overview-delta-basis"><time dateTime="2026-11-01">2026-11-01<\/time> → <time dateTime="2026-12-05">2026-12-05<\/time><\/span>/);
+  assert.doesNotMatch(changedScopeBalance, /Earlier observations|Published record|Opening sample|Selected samples|Change unavailable/);
+  const incomplete = render(OverviewResults, { report: { ...report, basis: 'period', currencies: [{ ...primary,
+    rangeLiving: { balance: { ...changedScope, opening: { ...changedScope.opening, complete: false }, delta: null } },
+  }] } }).match(/<dl class="overview-metrics".*?<\/dl>/s)?.[0] || '';
+  assert.match(incomplete, /Δ\u00a0<strong>—<\/strong><\/span> <span class="overview-delta-basis"><time dateTime="2026-11-01">2026-11-01<\/time> → <time dateTime="2026-12-05">2026-12-05<\/time>/);
   const published = {
     ...primary, plans: { ...primary.plans, versions: [] },
     living: { ...primary.living,
@@ -371,18 +409,15 @@ test('Overview shows separate currencies, backend statistics and only the larges
   const summary = renderSummary('record', published);
   assert.match(summary, /<strong>70<\/strong>/);
   assert.match(summary, /<strong>500<\/strong>/);
-  assert.match(summary, /No prior published record/);
-  assert.match(summary, /Earlier observations · Partial<\/span><span><strong>15\.75<\/strong> · 2026-09-14/);
-  assert.match(summary, /Earlier observations<\/span><span><strong>0<\/strong> · 2026-08 month-end/);
+  assert.doesNotMatch(summary, /Earlier observations|Published record|No prior published record|Partial/);
   assert.doesNotMatch(summary, /\+3\.5/);
-  for (const basis of ['period', 'record']) {
+  for (const basis of ['record']) {
     const mixed = renderSummary(basis, { ...published, earlierToPublished: { balance: {
       opening: { ...earlier.opening, knownSubtotal: '15.75' }, closing: '70', endDate: '2026-09-30', delta: '54.25',
     } } });
     assert.match(mixed, /<strong>70<\/strong>/);
-    assert.match(mixed, /Earlier observations · Partial<\/span><span><strong>15\.75<\/strong> · 2026-09-14/);
-    assert.match(mixed, /title="Published 70 − earlier 15\.75"/);
-    assert.match(mixed, /\+54\.25<\/strong><\/span> <span class="overview-delta-basis"><time dateTime="2026-08">2026-08<\/time> month-end → <time dateTime="2026-09-30">2026-09-30<\/time><\/span><span class="overview-delta-source">Earlier → Published/);
+    assert.match(mixed, /\+54\.25<\/strong><\/span> <span class="overview-delta-basis"><time dateTime="2026-08">2026-08<\/time> month-end → <time dateTime="2026-09-30">2026-09-30<\/time><\/span>/);
+    assert.doesNotMatch(mixed, /Earlier observations|Published record|Earlier → Published|Partial/);
   }
   const missing = render(OverviewResults, {report:{...report,basis:'record',currencies:[report.currencies[0]]},
     currencyCodes:['CNY', 'USD'], selectedCurrency:'USD'});
@@ -399,6 +434,21 @@ test('Overview shows separate currencies, backend statistics and only the larges
   assert.match(preview, /CF plan v5 · Latest confirmed forecast/);
   assert.match(preview, /Feb \/ May \/ Aug \/ Nov · day 4/);
   assert.match(preview, /Synthetic service/);
+  const plannedNet = basis => {
+    const html = render(OverviewResults, { report: { ...report, basis, currencies: [published] },
+      planPreview: { version: 5, effectiveDate: '2026-12-08', startDate: '2026-12-01', endDate: '2026-12-31',
+        currencies: [{ currency: 'CNY', net: '-24.5', inflow: '0', outflow: '24.5', count: 1 }], plans: [] } });
+    const start = html.indexOf('>Planned net<');
+    return html.slice(start).match(/<strong[^>]*>(.*?)<\/strong>/)?.[1];
+  };
+  assert.equal(plannedNet('period'), '-24.5');
+  assert.equal(plannedNet('record'), '-24.5');
+  const noRangeOpening = render(OverviewResults, { report: { ...report, basis: 'period', currencies: [{
+    ...report.currencies[0], earlierLiving: { balance: earlier }, retainedLiving: { balance: earlier },
+  }] } });
+  const noRangeBalance = noRangeOpening.match(/<div class="overview-metric" data-tone="living"><dt[^>]*>Living balance.*?<\/div><\/dd><\/div>/s)?.[0] || '';
+  assert.match(noRangeBalance, /<strong>—<\/strong>/);
+  assert.doesNotMatch(noRangeBalance, /15\.75|No dated sample|Earlier observations|Opening sample|Selected samples/);
   assert.deepEqual(monthRange('2024-02'),{from:'2024-02-01',to:'2024-02-29'});
   assert.deepEqual(monthRange('1900-02'),{from:'1900-02-01',to:'1900-02-28'});
 });
@@ -467,9 +517,10 @@ test('Account history exposes eligible dates and the known account at a partial 
   const history = { dates: ['2026-10-15', '2026-11-01'], earlierCategories: ['living-liability'], series: [sample,
     { ...sample, kind: 'account', name: 'Synthetic loan', id: 'living:loan', points: ['20', '24'] }] };
   const html = render(Lines, { history, unit: 'CNY', published: true });
-  assert.match(html, /<label class="overview-history-date-control">History date/);
-  assert.match(html, /aria-label="History date in CNY"/);
-  assert.match(html, /<option[^>]*selected="">2026-11-01<\/option>/);
+  assert.match(html, /History date/);
+  assert.match(html, /aria-haspopup="listbox"/);
+  assert.match(html, /aria-expanded="false"/);
+  assert.match(html, /2026-11-01/);
   assert.match(html, /Synthetic loan<small>Earlier observations · Partial coverage<\/small><\/span><\/span><strong>24<\/strong>/);
   assert.match(html, /<strong>—<\/strong>/);
 });

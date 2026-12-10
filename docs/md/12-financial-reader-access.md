@@ -132,7 +132,7 @@ date, calculation from postings or zero.
 
 ## Versions, storage and rollback
 
-FC product **3.14.0** / API **3.13.0** pairs with official reader **1.13.0 / protocol 2** and the matching FRAG 1.15.1 build. The [reader artifact contract](02-frag-finance-core-plugin.md) records the exact archive hash.
+FC product **3.14.2** / API **3.13.0** pairs with official reader **1.13.0 / protocol 2** and the matching FRAG 1.15.1 build. The [reader artifact contract](02-frag-finance-core-plugin.md) records the exact archive hash.
 
 New financial Vaults use ledger schema **4**. Existing schema 3 Vaults can be read in place. Registry schema **1** adds the `access_token_read_grants` child table atomically when an owner explicitly creates the first dedicated token. Issued tokens belong to the Registry and stay outside Vault backups.
 

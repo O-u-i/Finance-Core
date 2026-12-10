@@ -1,0 +1,14 @@
+.plan-history-trends { container-type:inline-size; margin:16px 0 20px; }
+.plan-history-trends>h3 { margin:0 0 4px; font-size:15px; font-weight:600; }
+.plan-history-trend-note { margin:0 0 12px; color:var(--muted); font-size:13px; line-height:1.45; }
+.plan-history-trend-filters { display:grid; grid-template-columns:repeat(2,minmax(0,16rem)); gap:12px; margin:12px 0; }
+.plan-history-trend-filters .field { min-width:0; margin:0; }
+.plan-history-series-picker { min-width:0; margin:12px 0; padding:8px 12px 12px; border:1px solid var(--line); }
+.plan-history-series-picker legend { padding:0 4px; font-size:13px; font-weight:600; }
+.plan-history-series-picker>div { display:flex; flex-wrap:wrap; gap:4px 14px; max-height:150px; overflow:auto; }
+.plan-history-series-picker label { display:flex; align-items:center; gap:7px; min-height:36px; margin:0; color:var(--tone-ink); overflow-wrap:anywhere; }
+.plan-history-series-picker input { width:16px; min-width:16px; height:16px; min-height:16px; margin:0; padding:0; accent-color:#23623D; }
+.plan-history-chart-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; }
+.plan-history-chart-grid>.plan-history-line-chart { min-width:0; block-size:27rem; }
+@container (max-width:1050px) { .plan-history-chart-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@container (max-width:650px) { .plan-history-chart-grid,.plan-history-trend-filters { grid-template-columns:1fr; } }

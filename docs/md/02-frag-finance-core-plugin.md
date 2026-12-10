@@ -1,6 +1,6 @@
 # Optional Finance Core reader for FRAG-harness (v1.13.0)
 
-Finance Core product 3.14.0 runs independently with API 3.13.0, ledger schema 4 for new Vaults and registry schema 1. FC owns financial calculations, authentication, storage and writes. The optional protocol-2 reader supplies selected evidence to FRAG's authorization and review workflow.
+Finance Core product 3.14.2 runs independently with API 3.13.0, ledger schema 4 for new Vaults and registry schema 1. FC owns financial calculations, authentication, storage and writes. The optional protocol-2 reader supplies selected evidence to FRAG's authorization and review workflow.
 
 ## Compatibility and artifact
 

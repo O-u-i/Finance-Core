@@ -560,6 +560,163 @@ def test_overview_mixed_delta_requires_a_comparable_earlier_opening(tmp_path, cl
             assert result['movement']['liabilities']['statistics']['count'] == 0
 
 
+def test_overview_period_range_uses_nearest_in_range_living_samples_and_discrete_chart(tmp_path, clock):
+    with client(tmp_path) as api:
+        configure(api)
+        for account, amounts in [('wallet', ['3200', '3400', '3600', '3900']),
+                                 ('loan', ['900', '850', '800', '750'])]:
+            for day, amount in zip(('2026-10-30', '2026-11-01', '2026-11-18', '2026-11-20'), amounts):
+                ok(api.post('/api/v2/balance-records', json={
+                    'id': f'{account}-{day}', 'subjectId': account, 'observedDate': day, 'currency': 'CNY',
+                    'amount': amount, 'source': 'Fixture statement', 'confirmed': True,
+                }), 201)
+
+        result = get_review(api, 'period', '2026-10-31', '2026-11-19', 'overview-comparison')
+        boundary = result['rangeLiving']['balance']
+        assert boundary['openingSource'] == boundary['closingSource'] == 'earlier'
+        assert (boundary['opening']['earliestDate'], boundary['opening']['knownSubtotal']) == ('2026-11-01', '3400')
+        assert (boundary['closing']['lastDate'], boundary['closing']['knownSubtotal']) == ('2026-11-18', '3600')
+        assert boundary['delta'] == '200'
+        liability = result['rangeLiving']['liabilities']
+        assert (liability['opening']['earliestDate'], liability['opening']['knownSubtotal']) == ('2026-11-01', '850')
+        assert (liability['closing']['lastDate'], liability['closing']['knownSubtotal']) == ('2026-11-18', '800')
+        assert liability['delta'] == '-50'
+
+        chart = result['periodChartHistory']
+        assert chart['basis'] == 'period-discrete-samples'
+        assert chart['dates'] == ['2026-11-01', '2026-11-18']
+        series = {row['id']: row for row in chart['series']}
+        assert series['living-balance:total']['points'] == ['3400', '3600']
+        assert series['living-liability:total']['points'] == ['850', '800']
+        assert series['living-balance:total']['sampled'] == [True, True]
+        assert all(len(row['points']) == len(chart['dates']) for row in chart['series'])
+
+
+def test_overview_period_total_assets_follow_selected_sample_edges(tmp_path, clock):
+    with client(tmp_path) as api:
+        configure(api)
+        ok(api.post('/api/v2/non-financial-assets', json={
+            'id': 'property', 'name': 'Fixture property', 'assetType': 'property', 'currency': 'CNY',
+            'purchasedDate': '2026-10-01', 'purchaseCost': '400', 'ownerPartyId': 'owner',
+        }), 201)
+        ok(api.post('/api/v2/monthly-observations', json={
+            'id': 'property-value', 'subjectId': 'property', 'month': '2026-10', 'kind': 'valuation',
+            'amount': '600', 'currency': 'CNY', 'source': 'Fixture appraisal', 'confirmed': True,
+        }), 201)
+        for day, amount in [('2026-10-30', '3200'), ('2026-11-01', '3400'),
+                            ('2026-11-18', '3600'), ('2026-11-20', '3900')]:
+            ok(api.post('/api/v2/balance-records', json={
+                'id': 'wallet-' + day, 'subjectId': 'wallet', 'observedDate': day, 'currency': 'CNY',
+                'amount': amount, 'source': 'Fixture statement', 'confirmed': True,
+            }), 201)
+
+        result = get_review(api, 'period', '2026-10-31', '2026-11-19', 'overview-comparison')
+        assets = result['rangeTotalAssets']
+        assert (assets['openingDate'], assets['closingDate']) == ('2026-11-01', '2026-11-18')
+        assert assets['opening']['knownSubtotal'] == '4000'
+        assert assets['closing']['knownSubtotal'] == '4200'
+        assert assets['delta'] == '200'
+        assert result['living']['assetValuations']['knownSubtotal'] == '600'
+        assert result['living']['assetValuations']['delta'] == '0'
+
+        ok(api.post('/api/v2/monthly-observations', json={
+            'id': 'property-value-next', 'subjectId': 'property', 'month': '2026-11', 'kind': 'valuation',
+            'amount': '650', 'currency': 'CNY', 'source': 'Fixture appraisal', 'confirmed': True,
+        }), 201)
+        result = get_review(api, 'period', '2026-10-31', '2026-11-30', 'overview-comparison')
+        assert result['rangeTotalAssets']['closingDate'] == '2026-11-20'
+        assert result['living']['assetValuations']['knownSubtotal'] == '650'
+        assert result['living']['assetValuations']['delta'] == '50'
+
+
+def test_overview_period_range_does_not_invent_missing_boundary_coverage(tmp_path, clock):
+    with client(tmp_path) as api:
+        configure(api)
+        ok(api.post('/api/v2/financial-accounts', json={
+            'id': 'reserve', 'code': 'reserve', 'name': 'Fixture reserve', 'type': 'asset',
+            'segment': 'living', 'balanceSource': 'monthly_snapshot',
+            'allowedCommodityCodes': ['CNY'], 'ownerPartyId': 'owner',
+        }), 201)
+        for account, day, amount in [
+            ('wallet', '2026-11-01', '100'), ('wallet', '2026-11-18', '150'),
+            ('reserve', '2026-11-18', '50'),
+        ]:
+            ok(api.post('/api/v2/balance-records', json={
+                'id': f'{account}-{day}', 'subjectId': account, 'observedDate': day, 'currency': 'CNY',
+                'amount': amount, 'source': 'Fixture statement', 'confirmed': True,
+            }), 201)
+
+        result = get_review(api, 'period', '2026-10-31', '2026-11-19', 'overview-comparison')
+        boundary = result['rangeLiving']['balance']
+        assert boundary['opening']['knownSubtotal'] == '100'
+        assert boundary['opening']['complete'] is False
+        assert boundary['closing']['knownSubtotal'] == '200'
+        assert boundary['closing']['complete'] is True
+        assert boundary['delta'] is None
+
+        no_samples = ok(api.get('/api/v2/reports/overview-comparison?from=2026-10-30&to=2026-10-30&basis=period'))
+        currency = next(row for row in no_samples['currencies'] if row['currency'] == 'CNY')
+        assert currency['rangeLiving'] is None
+        assert currency['periodChartHistory']['dates'] == []
+        assert currency['periodChartHistory']['series'] == []
+
+
+def test_overview_period_range_uses_first_and_last_published_records_inside_window(tmp_path, clock):
+    with client(tmp_path) as api:
+        configure(api)
+        clock.instant = clock.instant.replace(month=11, day=21)
+        for day, amount in [('2026-10-30', '3200'), ('2026-11-01', '3400'),
+                            ('2026-11-18', '3600'), ('2026-11-20', '3900')]:
+            complete(api, day, amount)
+
+        result = get_review(api, 'period', '2026-10-31', '2026-11-19', 'overview-comparison')
+        boundary = result['rangeLiving']['balance']
+        assert boundary['openingSource'] == boundary['closingSource'] == 'published'
+        assert (boundary['opening']['earliestDate'], boundary['opening']['knownSubtotal']) == ('2026-11-01', '3400')
+        assert (boundary['closing']['lastDate'], boundary['closing']['knownSubtotal']) == ('2026-11-18', '3600')
+        assert boundary['delta'] == '200'
+        assert result['periodChartHistory']['dates'] == ['2026-11-01', '2026-11-18']
+
+
+def test_overview_period_keeps_earlier_balance_boundary_when_published_account_scope_changes(tmp_path, clock):
+    with client(tmp_path) as api:
+        configure(api)
+        predecessor = ok(api.get('/api/v2/financial-accounts'))
+        wallet = next(item for item in predecessor if item['id'] == 'wallet')
+        ok(api.put('/api/v2/financial-accounts/wallet', json={**wallet, 'endMonth': '2026-11'}))
+        ok(api.post('/api/v2/financial-accounts', json={
+            **wallet, 'id': 'wallet-successor', 'code': 'wallet-successor', 'name': 'Fixture successor wallet',
+            'startMonth': '2026-12', 'endMonth': None, 'successorOf': 'wallet',
+        }), 201)
+        for account, amount in [('wallet', '5000'), ('loan', '900')]:
+            ok(api.post('/api/v2/balance-records', json={
+                'id': f'{account}-2026-11-01', 'subjectId': account, 'observedDate': '2026-11-01',
+                'currency': 'CNY', 'amount': amount, 'source': 'Fixture statement', 'confirmed': True,
+            }), 201)
+
+        clock.instant = clock.instant.replace(month=12, day=6)
+        save_balance(api, '2026-12-05', 'wallet-successor', '3100')
+        draft = save_balance(api, '2026-12-05', 'loan', '500')
+        ok(publish(api, '2026-12-05', draft), 201)
+
+        result = get_review(api, 'period', '2026-10-31', '2026-12-05', 'overview-comparison')
+        balance = result['rangeLiving']['balance']
+        assert balance['openingSource'] == 'earlier'
+        assert balance['closingSource'] == 'published'
+        assert (balance['opening']['earliestDate'], balance['closing']['lastDate']) == ('2026-11-01', '2026-12-05')
+        assert (balance['opening']['knownSubtotal'], balance['closing']['knownSubtotal']) == ('5000', '3100')
+        assert balance['opening']['complete'] and balance['closing']['complete']
+        assert balance['delta'] == '-1900', 'Overview compares the aggregate opening and closing balances'
+
+        liabilities = result['rangeLiving']['liabilities']
+        assert liabilities['openingSource'] == 'earlier'
+        assert liabilities['closingSource'] == 'published'
+        assert (liabilities['opening']['earliestDate'], liabilities['closing']['lastDate']) == ('2026-11-01', '2026-12-05')
+        assert (liabilities['opening']['knownSubtotal'], liabilities['closing']['knownSubtotal']) == ('900', '500')
+        assert liabilities['opening']['complete'] and liabilities['closing']['complete']
+        assert liabilities['delta'] == '-400'
+
+
 def test_investment_entry_comparison_and_vault_isolation(tmp_path, clock):
     day = '2026-08-30'
     with client(tmp_path) as api:
@@ -579,6 +736,13 @@ def test_investment_entry_comparison_and_vault_isolation(tmp_path, clock):
         assert report['history']['dates'] == ['2026-08-29', day, day]
         period = get_review(api, 'period', '2026-08-28', day, 'overview-comparison')['movement']['investmentCash']
         assert (period['delta'], period['statistics']['sampleVariance']) == ('175', '312.5')
+        ranged = get_review(api, 'period', '2026-08-29', day, 'overview-comparison')
+        assert ranged['rangeInvestmentCash'] == {
+            'openingDate': '2026-08-29', 'closingDate': day, 'opening': '100', 'closing': '175', 'delta': '75',
+        }
+        cash_series = next(row for row in ranged['periodChartHistory']['series'] if row['id'] == 'investment-cash:total')
+        assert cash_series['points'] == ['100', '175'] and cash_series['sampled'] == [True, True]
+        assert ranged['periodChartHistory']['dates'] == ['2026-08-29', day]
         close = '/api/v2/reports/personal-balance-sheet?month=2026-08'
         revision = ok(api.get(close))['revision']
         clock.instant = clock.instant.replace(day=31)

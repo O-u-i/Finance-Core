@@ -203,6 +203,48 @@ def test_unknowns_negative_equity_and_invalid_dates_are_not_zero(tmp_path):
         assert 'INVALID_POSTED_DATE' in {issue['code'] for issue in report['issues']}
 
 
+def test_asset_registry_update_and_valuation_correction_are_readable_after_save(tmp_path):
+    with client(tmp_path) as api:
+        seed_personal(api)
+        asset = next(item for item in data(api, '/non-financial-assets') if item['id'] == 'vehicle')
+        updated = {**asset, 'name': 'Synthetic vehicle updated', 'assetType': 'car',
+                   'note': 'Updated synthetic registry note'}
+        response = api.put('/api/v2/non-financial-assets/vehicle', json=updated)
+        assert response.status_code == 200, response.text
+        stored = next(item for item in data(api, '/non-financial-assets') if item['id'] == 'vehicle')
+        assert stored == updated
+        assert api.put('/api/v2/non-financial-assets/vehicle', json={**stored, 'ownershipShare': '0.5'}).status_code == 422
+
+        observations = data(api, '/monthly-observations')
+        current = next(item for item in observations if item['subjectId'] == 'vehicle' and item['month'] == MONTH
+                       and item['kind'] == 'valuation')
+        correction = correct(api, 'vehicle', 'valuation', '525')
+        saved = [item for item in data(api, '/monthly-observations')
+                 if item['subjectId'] == 'vehicle' and item['month'] == MONTH and item['kind'] == 'valuation']
+        assert {item['amount'] for item in saved} == {'500', '525'}
+        assert next(item for item in saved if item['id'] == correction['id'])['supersedes'] == current['id']
+        assert totals(api)[1]['nonFinancialAssets'] == '525'
+
+
+def test_clear_asset_disposal_keeps_earlier_valuations_and_restores_report_eligibility(tmp_path):
+    with client(tmp_path) as api:
+        seed_personal(api)
+        asset = next(item for item in data(api, '/non-financial-assets') if item['id'] == 'vehicle')
+        asset_path = '/api/v2/non-financial-assets/vehicle'
+        report_path = '/reports/personal-balance-sheet?month=2026-09'
+        disposed = api.put(asset_path, json={**asset, 'disposedMonth': MONTH})
+        assert disposed.status_code == 200, disposed.text
+        assert data(api, report_path)['currencies'][0]['totals']['nonFinancialAssets'] == '0'
+        earlier = next(item for item in data(api, '/monthly-observations') if item['subjectId'] == 'vehicle')
+
+        restored = api.put(asset_path, json={**disposed.json()['data'], 'disposedMonth': None})
+        assert restored.status_code == 200, restored.text
+        assert data(api, '/non-financial-assets')[0]['disposedMonth'] is None
+        observe(api, 'vehicle', '2026-09', 'valuation', '450')
+        assert earlier in data(api, '/monthly-observations')
+        assert data(api, report_path)['currencies'][0]['totals']['nonFinancialAssets'] == '450'
+
+
 def test_owner_only_financial_contract_and_full_backup_roundtrip(tmp_path):
     with client(tmp_path) as api:
         seed_personal(api)
